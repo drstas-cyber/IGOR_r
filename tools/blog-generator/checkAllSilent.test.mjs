@@ -27,6 +27,7 @@ function silentReport(overrides = {}) {
     layer2: { tripped: false, checklist: {} },
     layer3: { tripped: false, failed: [], unsupported: [], inconclusive: [], resolved: [] },
     selfReview: { draftWasClean: true, violationsFound: [] },
+    shape: { wordCount: 1200, internalLinkCount: 3, findings: [] },
     ...overrides,
   };
 }

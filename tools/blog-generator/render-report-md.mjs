@@ -75,15 +75,13 @@ export function renderReportMarkdown(report) {
   if (report.outcome === 'generated') {
     lines.push(`**Article:** ${report.article.title} (\`${report.article.slug}\`)`);
     lines.push('');
-    // Informational only (owner ruling, 2026-08-31, superseding the
-    // 2026-08-03 auto-publish decision) -- this line must NEVER claim an
-    // auto-merge/auto-publish action happened or will happen. Publication
-    // is always a human Merge; "perfectly silent" is a quality signal that
-    // tells the reviewer this one needs less scrutiny than usual, nothing
-    // more.
+    // Wording corrected 2026-12-03 to match the 2026-10-06 decision: a
+    // perfectly silent run IS merged by the workflow. This text is written
+    // before the merge step runs, so it states what happens next and what
+    // a still-open PR means -- never that a merge already happened.
     lines.push(
       report.allSilent
-        ? '**Perfectly silent.** Zero findings anywhere (including log-only), all Layer 2 checks false, every citation RESOLVED, self-review found nothing to fix — this run would have qualified for the retired auto-publish path. Publication is always a human Merge; this line is a quality signal, not an action taken.'
+        ? '**Perfectly silent.** Zero findings anywhere (including log-only), all Layer 2 checks false, every citation RESOLVED, self-review found nothing to fix, article shape within limits. The workflow auto-merges this PR and publish-on-merge publishes it — no human Merge is needed. If this PR is still open, the auto-merge step failed: read it and merge it by hand.'
         : '**Not perfectly silent — holds for a supervised human read**, same standing rule this pipeline has always had. See the findings below.'
     );
     lines.push('');
@@ -108,6 +106,20 @@ export function renderReportMarkdown(report) {
     }
   }
   lines.push('');
+  // Article shape (2026-12-03) -- see articleShape.mjs. Rendered only when
+  // the report carries it (older reports and discarded drafts do not).
+  if (report.shape) {
+    lines.push('### Article shape (holds for review, never rejects)');
+    lines.push(`${report.shape.wordCount} words (floor ${report.shape.limits?.minWordCount}) · ${report.shape.internalLinkCount} internal link(s) (limit ${report.shape.limits?.maxInternalLinks}, zero allowed)`);
+    if (report.shape.findings?.length) {
+      lines.push('');
+      lines.push('**Held for review:**');
+      for (const f of report.shape.findings) lines.push(`- ${f.message}`);
+    } else {
+      lines.push('_Within limits._');
+    }
+    lines.push('');
+  }
   if (report.selfReview) {
     lines.push('### Self-review (writer model, second pass)');
     // valid === false (2026-08-07 fix): draft_was_clean and violations_found
@@ -199,7 +211,7 @@ export function renderReportMarkdown(report) {
   lines.push('');
   lines.push(
     report.outcome === 'generated' && report.allSilent
-      ? '**Reminder:** this run would have qualified as perfectly silent, but publication always requires a human Merge (owner ruling, 2026-08-31) — review it the same as any other PR. It is still covered by the weekly retrospective audit — a full six-category read of everything published that week, report-only, same verdict scale.'
+      ? '**Reminder:** a perfectly silent run is published without a human read first. It is still covered by the weekly retrospective audit — a full six-category read of everything published that week, report-only, same verdict scale. To take it down: `node tools/blog-generator/setPublished.mjs --slug=<slug> --value=false`.'
       : '**Reminder for the reviewer:** gate-clean is not the same as compliant. This is a review-and-EDIT step, not a rubber stamp — read the article, don\'t just check that both gates say pass. Layer 3 proves citation URLs resolve, not that they support their claims — verifying that is part of the manual read too. If this is one of the first three articles this pipeline has produced under the current prompt, it requires a full manual read regardless of gate results (see `tools/blog-generator/README.md`).'
   );
 

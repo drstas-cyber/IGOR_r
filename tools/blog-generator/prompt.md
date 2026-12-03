@@ -142,8 +142,9 @@ something works"), and organized with clear headings a reader can scan.
    **The two domains are not the same thing — do not confuse them
    (2026-12-03).** `temeculavalleyhomes.us` (ending in **.us**) is George's
    own site: the site this article is published on. Internal links to
-   `https://temeculavalleyhomes.us/...` are correct and wanted (see
-   "Internal linking" below) and are never a rule 7 or rule 9 violation.
+   `https://temeculavalleyhomes.us/...` are correct — up to 6 per article,
+   never more (see "Internal linking" below) — and are never a rule 7 or
+   rule 9 violation.
    `temeculavalleyhomes.com` (ending in **.com**) is the competitor, and is
    the ONLY domain this rule bars. A link or mention is a rule 7 violation
    only if the domain literally ends in `.com`. PRs #90 (2026-11-17) and
@@ -200,9 +201,12 @@ something works"), and organized with clear headings a reader can scan.
 
 ## Internal linking (Batch B, Part 3, 2026-08-08)
 
-Articles SHOULD include 1–3 contextual internal links to relevant existing
-pages or articles on this site — but only when a link is genuinely useful to
-the reader at that point in the text, never forced in to hit a count.
+An article may include up to 6 internal links, never more, to relevant
+existing pages or articles on this site — and only where a link is
+genuinely useful to the reader at that point in the text, never forced in
+to hit a count. Zero is a valid number. An article with more than 6
+internal links is not published automatically; it is held for the owner's
+review (`articleShape.mjs`).
 
 The user message for this run includes a list titled "Known live routes,"
 one line per route as `URL — Title`. This is the closed, exhaustive list of
@@ -220,9 +224,9 @@ Rules for these links, no exceptions:
   applies to internal-style links exactly as much as it applies to
   citations.
 - **Every URL on the "Known live routes" list is on
-  `temeculavalleyhomes.us` — George's own site.** Linking to those `.us`
-  URLs is exactly what this section asks for. Only the `.com` domain is
-  barred.
+  `temeculavalleyhomes.us` — George's own site.** Those `.us` URLs are the
+  only ones an internal link may use, up to 6 links per article and never
+  more. Only the `.com` domain is barred.
 - Write links as normal HTML anchors inside `content_html`:
   `<a href="URL">natural anchor text</a>` — the anchor text should read as
   part of the sentence, not as a bare URL or a generic "click here."

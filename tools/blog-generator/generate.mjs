@@ -29,6 +29,7 @@ import { getKnownRoutes, formatKnownRoutesForPrompt } from './knownRoutes.mjs';
 import { validateInternalLinks } from './internalLinkGate.mjs';
 import { validateIdentityCompleteness } from './identityCompletenessGate.mjs';
 import { restoreStrippedInternalLinks } from './internalLinkRestore.mjs';
+import { checkArticleShape } from './articleShape.mjs';
 import { getKnownSlugs, uniqueSlug, slugify } from './slugs.js';
 import { scanArticle, findUncitedClaims, GENERATOR_LOG_ONLY_FINDING_KEYS } from '../blog-compliance/scan.js';
 import { getConsumedTopics, getMergedMarkerTopics, getOpenPrAttemptedTopics, pickNextEligibleTopic } from './topicAvailability.mjs';
@@ -192,7 +193,7 @@ async function selfReview({ apiKey, draft, systemPrompt }) {
     messages: [
       {
         role: 'user',
-        content: `Review this draft against the ten hard rules and the self-review pass instructions, then submit the corrected version. Per the "Do not touch internal links during self-review" paragraph of your system prompt, leave every internal link in the draft below EXACTLY as it appears -- do not re-validate, strip, or re-wrap any of them. Links to temeculavalleyhomes.us are this site's OWN internal links (George's site) and are required, not a rule 7 violation -- rule 7 bars only temeculavalleyhomes.com. If you change no text, return draft_was_clean=true and violations_found=[]:\n\n${JSON.stringify(draft, null, 2)}`,
+        content: `Review this draft against the ten hard rules and the self-review pass instructions, then submit the corrected version. Per the "Do not touch internal links during self-review" paragraph of your system prompt, leave every internal link in the draft below EXACTLY as it appears -- do not re-validate, strip, or re-wrap any of them. Links to temeculavalleyhomes.us are this site's OWN internal links (George's site) and are correct, not a rule 7 violation -- rule 7 bars only temeculavalleyhomes.com. If you change no text, return draft_was_clean=true and violations_found=[]:\n\n${JSON.stringify(draft, null, 2)}`,
       },
     ],
     tools: [REVIEW_TOOL],
@@ -860,6 +861,17 @@ async function runGenerationPipeline({ apiKey, repo, generatedDir, topicsPath, r
   // the human reviewer now, never a workflow trigger — publication is
   // always a human Merge via publish-on-merge.yml. See autoPublishGate.mjs
   // for exactly what this requires.
+  // Article shape (2026-12-03): internal-link count and word count of the
+  // FINAL article. A finding here holds the PR for review -- it is read by
+  // computeAllSilent() just below and by nothing that rejects a draft. See
+  // articleShape.mjs.
+  report.shape = checkArticleShape(article.content_html);
+  if (report.shape.findings.length > 0) {
+    console.log(`[generate] article shape: ${report.shape.findings.length} finding(s) -- held for review, NOT rejected:`);
+    report.shape.findings.forEach((f) => console.log(`    - ${f.message}`));
+  } else {
+    console.log(`[generate] article shape: ${report.shape.wordCount} words, ${report.shape.internalLinkCount} internal link(s) -- within limits.`);
+  }
   report.allSilent = computeAllSilent(report);
   writeReport(report, reportPath);
 

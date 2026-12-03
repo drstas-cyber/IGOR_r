@@ -53,6 +53,15 @@
 //   exactly true and the array is exactly empty, never inferring silence
 //   from validity alone.
 //
+// - Article shape (owner decision, 2026-12-03): report.shape.findings is
+//   an empty array -- the article has no more than the allowed number of
+//   internal links and is not under the word floor. See articleShape.mjs
+//   for the thresholds and how they were chosen. A shape finding does not
+//   reject the draft; failing this condition is the ENTIRE mechanism by
+//   which it is held for the owner's review instead of auto-merging. A
+//   report with no shape block at all is not silent (fails closed, same
+//   as every other field here).
+//
 // Fails closed: any of the expected arrays/booleans being missing or the
 // wrong shape defaults to "not silent," never to "silent." A malformed
 // report must never accidentally auto-publish.
@@ -78,5 +87,7 @@ export function computeAllSilent(report) {
     Array.isArray(violationsFound) &&
     violationsFound.length === 0;
 
-  return layer1FindingsSilent && layer1UncitedSilent && layer2Silent && layer3Silent && selfReviewSilent;
+  const shapeSilent = Array.isArray(report.shape?.findings) && report.shape.findings.length === 0;
+
+  return layer1FindingsSilent && layer1UncitedSilent && layer2Silent && layer3Silent && selfReviewSilent && shapeSilent;
 }
