@@ -23,7 +23,14 @@ export function buildGateSummaryLine(report) {
   if (report.outcome !== 'generated') return null; // a discarded draft carries no article identity, nothing to summarize at the top
 
   if (report.allSilent) {
-    return '**Perfectly silent** — Layer 1/2/3 clean, self-review found nothing. Still requires a human Merge to publish.';
+    // Wording corrected 2026-12-03. Since the 2026-10-06 decision a
+    // perfectly silent run is merged by the workflow itself; the old line
+    // here ("Still requires a human Merge to publish") stayed behind from
+    // the manual-only period and was false on PR #103, which auto-merged
+    // minutes after this line was written into its body. This line is
+    // written BEFORE the merge step runs, so it states what the workflow
+    // does next and what happens if that step fails -- not a result.
+    return '**Perfectly silent** — Layer 1/2/3 clean, self-review found nothing, article shape within limits. The workflow auto-merges and publishes this PR without a human Merge; if this PR is still open, the auto-merge step failed and it needs a human Merge.';
   }
 
   const correctionCount = report.selfReview?.violationsFound?.length || 0;
@@ -32,6 +39,7 @@ export function buildGateSummaryLine(report) {
     `Layer 2: ${report.layer2?.tripped ? 'TRIPPED' : 'clean'}`,
     `Layer 3: ${report.layer3?.tripped ? 'TRIPPED' : 'clean'}`,
     `Self-review: ${correctionCount > 0 ? `${correctionCount} correction(s)` : 'clean'}`,
+    ...(report.shape?.findings?.length ? [`Shape: ${report.shape.findings.map((f) => f.message.replace(/ — .*$/, '')).join(', ')}`] : []),
   ];
   return `**Not silent** — ${parts.join(' · ')} — holds for a supervised human read.`;
 }

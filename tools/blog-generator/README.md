@@ -2421,6 +2421,46 @@ from the code change alone. If it recurs even once, the deterministic
 backstop is still there to catch it, but the root fix would need
 revisiting, not just re-trusting.
 
+## Article-shape checks hold a draft for review — 2026-12-03
+
+**What happened.** The first supervised run after the self-review fix
+(run 47103394832, PR #103) was perfectly silent and auto-merged with 13
+internal links and about 1,030 words. `prompt.md` asked for 1–3 links and
+1,800–2,200 words. Nothing measured either, so nothing held it. (The owner
+read the article and kept it published.)
+
+**What changed.**
+
+1. `articleShape.mjs` measures the final article: internal links (counted
+   exactly as `internalLinkGate.mjs` counts them) and words. More than
+   **6** links, or fewer than **1,000** words, is a finding.
+2. A finding **holds** the draft; it never rejects it. The article is
+   written and its PR opens as usual. `computeAllSilent()` gained one
+   condition (`report.shape.findings` empty, fails closed if absent), so
+   the auto-merge step is skipped and the "held for review" email is sent.
+3. `prompt.md` now says "up to 6 internal links, never more"; zero stays
+   valid. The two sentences added on 2026-12-03 that said `.us` links were
+   "wanted" now carry the limit in the same sentence.
+4. The PR body no longer says "Still requires a human Merge to publish" on
+   a silent run. It says the workflow auto-merges, and that a still-open
+   PR means the auto-merge step failed.
+
+**How the thresholds were chosen** (owner decision, against the 47
+articles generated to date): 38 of 47 have 6 or fewer internal links, 41
+of 47 have 1,000 or more words, 32 of 47 pass both. The word floor is a
+floor, not the target: no article has reached 1,800 words (range
+873–1,408, median 1,116), so a floor at the target would hold every run.
+PR #103 itself clears the word floor; the link check is what would have
+held it.
+
+**Did the 2026-12-03 prompt wording cause the 13 links?** Not shown. High
+counts predate it (10, 15, 26 and 11 in October; 10 on 2026-12-02), and
+one run after the change proves nothing either way. Reworded regardless.
+
+**Acceptance.** `prompt.md` changed again, so its standing rule applies:
+one supervised article, full manual read.
+
+
 ## Self-review confused the site's own domain with the competitor — fixed 2026-12-03
 
 **What happened.** Six article PRs in a row (#90, #93–#97) were held, and the

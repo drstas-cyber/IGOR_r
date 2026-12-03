@@ -68,13 +68,35 @@ describe('renderReportMarkdown — a recognized trip outcome with no topic (malf
   });
 });
 
-describe('renderReportMarkdown — full reports, informational-only silent-run language (2026-08-31 manual-publish formalization)', () => {
-  test('outcome generated, allSilent true -- describes it as informational, never claims an auto-merge/auto-publish action was taken', () => {
+// Rewritten 2026-12-03. These two tests used to pin the 2026-08-31
+// manual-publish wording ("must state publication requires a human
+// Merge"). Auto-merge on perfect silence came back on 2026-10-06 and the
+// wording did not follow: PR #103 (2026-12-03) carried "Still requires a
+// human Merge to publish" in its body and was merged by the workflow two
+// minutes later. The body is written before the merge step, so the true
+// statement is what the workflow does next and what a still-open PR means.
+describe('renderReportMarkdown — full reports, silent-run language tells the truth about auto-merge (2026-12-03)', () => {
+  test('outcome generated, allSilent true -- says the workflow auto-merges, and what a still-open PR means', () => {
     const md = renderReportMarkdown(fullReport({ allSilent: true }));
     assert.match(md, /Perfectly silent/);
-    assert.doesNotMatch(md, /merges and publishes automatically/i);
-    assert.doesNotMatch(md, /auto-merge\/auto-publish path/i);
-    assert.match(md, /human Merge/i, 'must state publication requires a human Merge');
+    assert.match(md, /The workflow auto-merges this PR and publish-on-merge publishes it — no human Merge is needed/);
+    assert.match(md, /If this PR is still open, the auto-merge step failed/);
+    assert.match(md, /setPublished\.mjs --slug=<slug> --value=false/, 'an auto-published article must carry its own take-down command');
+  });
+
+  test('outcome generated, allSilent true -- none of the stale manual-only wording survives', () => {
+    const md = renderReportMarkdown(fullReport({ allSilent: true }));
+    assert.doesNotMatch(md, /Still requires a human Merge/i);
+    assert.doesNotMatch(md, /Publication is always a human Merge/i);
+    assert.doesNotMatch(md, /publication always requires a human Merge/i);
+    assert.doesNotMatch(md, /retired auto-publish path/i);
+    assert.doesNotMatch(md, /would have qualified/i);
+  });
+
+  test('outcome generated, allSilent false -- never claims an auto-merge; it holds for a human read', () => {
+    const md = renderReportMarkdown(fullReport({ allSilent: false }));
+    assert.match(md, /Not perfectly silent — holds for a supervised human read/);
+    assert.doesNotMatch(md, /auto-merges/i);
   });
 
   test('outcome generated, allSilent false -- the reviewer reminder never claims an auto-publish path was disqualified', () => {

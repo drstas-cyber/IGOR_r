@@ -38,6 +38,7 @@ function reportWith(selfReview) {
     layer1: { tripped: false, findings: [], uncitedClaimCandidates: [] },
     layer2: { tripped: false },
     layer3: { tripped: false, failed: [], unsupported: [], inconclusive: [] },
+    shape: { wordCount: 1200, internalLinkCount: 3, findings: [] },
     selfReview,
   };
 }
@@ -85,7 +86,7 @@ describe('PR #93 — self-review changed nothing but reported 2 "corrections"', 
     assert.equal(r.valid, true);
   });
 
-  test('reconciled: the unchanged, gate-clean run is silent under the UNCHANGED computeAllSilent', () => {
+  test('reconciled: the unchanged, gate-clean run is silent under computeAllSilent (self-review condition unchanged)', () => {
     const r = reconcileSelfReviewWithDraft({ draft, reviewed, fields: FIELDS });
     assert.equal(computeAllSilent(reportWith(selfReviewBlock(r))), true);
   });
