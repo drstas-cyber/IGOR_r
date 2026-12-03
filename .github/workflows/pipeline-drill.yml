@@ -192,7 +192,7 @@ jobs:
             import('./tools/blog-generator/markerMerged.mjs').then(m => {
               process.chdir('$SANDBOX');
               const files = m.getMergedMarkerFiles({ mergeSha: '$MERGE_SHA' });
-              const topic = files.length === 1 ? m.readMarkerTopic({ filePath: files[0] }) : null;
+              const topic = files.length === 1 ? m.readMarkerTopic({ filePath: files[0], root: process.cwd() }) : null;
               console.log(JSON.stringify({ files, topic }));
             });
           ")

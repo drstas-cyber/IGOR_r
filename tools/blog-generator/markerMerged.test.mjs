@@ -1,5 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseAddedMarkerFiles, getMergedMarkerFiles, readMarkerTopic } from './markerMerged.mjs';
 
 describe('parseAddedMarkerFiles — pure', () => {
@@ -66,5 +68,20 @@ describe('readMarkerTopic — never throws, null on any failure', () => {
   test('unparseable JSON -> null, not a throw', () => {
     const fs = { readFileSync: () => 'not json' };
     assert.equal(readMarkerTopic({ filePath: 'x.json', fs }), null);
+  });
+
+  test('a custom root is used to build the read path', () => {
+    let seen;
+    const fs = { readFileSync: (p) => { seen = p; return JSON.stringify({ sourceTopic: 'T' }); } };
+    assert.equal(readMarkerTopic({ filePath: 'a/b.json', fs, root: '/sandbox' }), 'T');
+    assert.equal(seen, path.join('/sandbox', 'a/b.json'));
+  });
+
+  test('root defaults to PROJECT_ROOT (the repo root)', () => {
+    let seen;
+    const fs = { readFileSync: (p) => { seen = p; return JSON.stringify({ sourceTopic: 'T' }); } };
+    readMarkerTopic({ filePath: 'a/b.json', fs });
+    const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+    assert.equal(seen, path.join(projectRoot, 'a/b.json'));
   });
 });

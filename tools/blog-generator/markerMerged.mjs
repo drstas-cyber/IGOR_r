@@ -58,9 +58,15 @@ export function getMergedMarkerFiles({ mergeSha, exec = execSync }) {
 // article file). Returns null, never throws, on any read/parse failure —
 // a missing topic name degrades the email's specificity, it must never
 // cost the notification itself.
-export function readMarkerTopic({ filePath, fs = realFs }) {
+//
+// `root` defaults to PROJECT_ROOT, which is what production (the CLI block
+// below) always uses. It exists for pipeline-drill.yml's Drill 2, which
+// runs getMergedMarkerFiles() in a sandbox repo via process.chdir() --
+// git diff follows cwd, so the marker path it returns is relative to the
+// sandbox, and the read must resolve against the sandbox too.
+export function readMarkerTopic({ filePath, fs = realFs, root = PROJECT_ROOT }) {
   try {
-    const data = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, filePath), 'utf8'));
+    const data = JSON.parse(fs.readFileSync(path.join(root, filePath), 'utf8'));
     return data?.sourceTopic || null;
   } catch {
     return null;
