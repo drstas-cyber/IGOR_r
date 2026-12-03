@@ -24,7 +24,7 @@ import { createMessage, extractToolInput } from './anthropicClient.mjs';
 import { verifyModel } from './modelVerify.mjs';
 import { runLlmClaimGate } from './llmClaimGate.mjs';
 import { validateArticleSchema } from './schema.js';
-import { validateSelfReview } from './selfReviewSchema.mjs';
+import { reconcileSelfReviewWithDraft } from './selfReviewSchema.mjs';
 import { getKnownRoutes, formatKnownRoutesForPrompt } from './knownRoutes.mjs';
 import { validateInternalLinks } from './internalLinkGate.mjs';
 import { validateIdentityCompleteness } from './identityCompletenessGate.mjs';
@@ -125,7 +125,7 @@ const REVIEW_TOOL = {
       violations_found: {
         type: 'array',
         items: { type: 'string' },
-        description: 'One entry per ACTUAL CHANGE MADE to the draft -- never narration, never a confirmation that the draft was already clean. If draft_was_clean is true, this array MUST be empty ([]) -- do not describe "no violations found" as an entry here.',
+        description: 'One entry per ACTUAL CHANGE MADE to the draft -- never narration, never a confirmation that the draft was already clean, never a note about something you noticed and left as it was (an internal link, the identity block). If you changed no text, this array MUST be empty ([]) and draft_was_clean MUST be true. The pipeline compares your output to the draft: entries reported alongside an unchanged article are discarded, not counted. Links to temeculavalleyhomes.us are this site\'s own internal links and are never a violation; only temeculavalleyhomes.com is barred (rule 7).',
       },
       ...ARTICLE_TOOL_SCHEMA.properties,
     },
@@ -192,7 +192,7 @@ async function selfReview({ apiKey, draft, systemPrompt }) {
     messages: [
       {
         role: 'user',
-        content: `Review this draft against the ten hard rules and the self-review pass instructions, then submit the corrected version. Per the "Do not touch internal links during self-review" paragraph of your system prompt, leave every internal link in the draft below EXACTLY as it appears -- do not re-validate, strip, or re-wrap any of them:\n\n${JSON.stringify(draft, null, 2)}`,
+        content: `Review this draft against the ten hard rules and the self-review pass instructions, then submit the corrected version. Per the "Do not touch internal links during self-review" paragraph of your system prompt, leave every internal link in the draft below EXACTLY as it appears -- do not re-validate, strip, or re-wrap any of them. Links to temeculavalleyhomes.us are this site's OWN internal links (George's site) and are required, not a rule 7 violation -- rule 7 bars only temeculavalleyhomes.com. If you change no text, return draft_was_clean=true and violations_found=[]:\n\n${JSON.stringify(draft, null, 2)}`,
       },
     ],
     tools: [REVIEW_TOOL],
@@ -603,7 +603,20 @@ async function runGenerationPipeline({ apiKey, repo, generatedDir, topicsPath, r
 
   console.log('[generate] pass 2/2: self-review...');
   const reviewed = await selfReview({ apiKey, draft, systemPrompt });
-  const selfReviewCheck = validateSelfReview(reviewed);
+  // Reconciled against the draft itself (2026-12-03) -- a "correction"
+  // that changed no text is not a correction, and an edit the model did
+  // not report is not "clean". Compared BEFORE link-restore below mutates
+  // reviewed.content_html, so this sees exactly what self-review returned.
+  // See reconcileSelfReviewWithDraft() in selfReviewSchema.mjs.
+  const selfReviewCheck = reconcileSelfReviewWithDraft({
+    draft,
+    reviewed,
+    fields: Object.keys(ARTICLE_TOOL_SCHEMA.properties),
+  });
+  if (selfReviewCheck.noOpEntries.length > 0) {
+    console.log(`[generate] self-review returned the draft unchanged; ${selfReviewCheck.noOpEntries.length} reported entr${selfReviewCheck.noOpEntries.length === 1 ? 'y' : 'ies'} described no edit and ${selfReviewCheck.noOpEntries.length === 1 ? 'is' : 'are'} NOT counted as corrections:`);
+    selfReviewCheck.noOpEntries.forEach((v) => console.log(`    - ${v}`));
+  }
   if (!selfReviewCheck.valid) {
     // Does NOT discard the run -- an inconsistent self-review report is not
     // the same class of problem as a gate trip or a schema-invalid article;
@@ -611,13 +624,13 @@ async function runGenerationPipeline({ apiKey, repo, generatedDir, topicsPath, r
     // only ever prevents report.allSilent from being wrongly true; the
     // article still gets written and opens a normal PR for a human read,
     // same as any other non-silent run. See selfReviewSchema.mjs.
-    console.error('[generate] self-review report is INTERNALLY INCONSISTENT (draft_was_clean/violations_found mismatch) -- holding for a human read regardless of gate results:');
+    console.error('[generate] self-review report is INTERNALLY INCONSISTENT (draft_was_clean/violations_found mismatch, or an unreported edit) -- holding for a human read regardless of gate results:');
     selfReviewCheck.errors.forEach((e) => console.error(`    - ${e}`));
-  } else if (reviewed.violations_found?.length) {
-    console.log(`[generate] self-review found and fixed ${reviewed.violations_found.length} violation(s):`);
-    reviewed.violations_found.forEach((v) => console.log(`    - ${v}`));
+  } else if (selfReviewCheck.violationsFound.length) {
+    console.log(`[generate] self-review found and fixed ${selfReviewCheck.violationsFound.length} violation(s):`);
+    selfReviewCheck.violationsFound.forEach((v) => console.log(`    - ${v}`));
   } else {
-    console.log('[generate] self-review: draft was already clean per the model (draft_was_clean=true, zero violations).');
+    console.log('[generate] self-review: draft was clean (zero corrections; article identical to the draft).');
   }
 
   // Deterministic link-restore backstop (2026-08-19) — PENDING REMOVAL as
@@ -698,8 +711,14 @@ async function runGenerationPipeline({ apiKey, repo, generatedDir, topicsPath, r
     // md.mjs surfaces that explicitly rather than rendering the mismatch
     // as an ordinary-looking correction list.
     selfReview: {
-      draftWasClean: reviewed.draft_was_clean,
-      violationsFound: reviewed.violations_found || [],
+      // Reconciled values (2026-12-03): these describe what actually
+      // happened to the text, not only what the model reported. noOpEntries
+      // carries, verbatim, anything the model listed while returning the
+      // draft unchanged -- audit trail only, never counted.
+      draftWasClean: selfReviewCheck.draftWasClean,
+      violationsFound: selfReviewCheck.violationsFound,
+      noOpEntries: selfReviewCheck.noOpEntries,
+      changedFields: selfReviewCheck.changedFields,
       valid: selfReviewCheck.valid,
       errors: selfReviewCheck.errors,
     },

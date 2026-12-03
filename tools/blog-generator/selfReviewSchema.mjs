@@ -61,3 +61,115 @@ export function validateSelfReview(reviewed) {
 
   return { valid: errors.length === 0, errors };
 }
+
+// ---------------------------------------------------------------------
+// reconcileSelfReviewWithDraft (2026-12-03) -- "a correction that changes
+// no text is not a correction."
+//
+// Why this exists: validateSelfReview() above only checks the model's two
+// report fields against EACH OTHER. It never checks either against the
+// one thing that is not an opinion: whether the article self-review handed
+// back actually differs from the draft it was given. Three PRs in a row
+// showed that gap is real:
+//
+//   PR #93 (2026-11-24), #95 (2026-11-27), #97 (2026-12-02) -- self-review
+//   returned the draft byte-for-byte unchanged, with draft_was_clean=false
+//   and 1-2 violations_found entries that were pure narration ("links left
+//   exactly as drafted", "No rule 1-10 content violations found
+//   otherwise"). The two fields agreed with each other, so the report was
+//   "valid", and every one of them was held as "N correction(s)" for an
+//   edit that never happened.
+//
+// This is the same PR #27 failure the two-field schema was built for, one
+// level down: the model can narrate into violations_found AND set
+// draft_was_clean=false consistently. No further field asked of the model
+// can fix that -- so stop asking the model and compare the texts.
+//
+// What it does, deterministically:
+//   - Compares every article field of the draft against the same field of
+//     the RAW self-review output (before internalLinkRestore runs -- a
+//     link self-review stripped and the backstop then restored is still a
+//     real self-review edit and still counts).
+//   - Nothing changed  -> the run reports draftWasClean=true and
+//     violationsFound=[]. Whatever the model wrote is kept verbatim in
+//     noOpEntries for the audit trail, and is never counted.
+//   - Something changed -> the model's entries stand exactly as reported.
+//     If the model CLAIMED a clean draft (or listed nothing) while the
+//     text did change, that is an unreported edit: fails closed --
+//     draftWasClean=false, valid=false, with an explicit error naming the
+//     changed fields. This direction is stricter than before, not looser.
+//
+// What it deliberately does NOT do: it does not try to decide which of
+// several entries are "real" when the text did change (PR #94 mixed real
+// edits with narration in one entry -- no code can split that honestly).
+// Any change at all keeps every entry and holds the PR.
+//
+// computeAllSilent() is untouched by this. It still demands
+// draftWasClean === true and zero violations; this function only makes
+// those two inputs describe what actually happened to the text.
+//
+// Pure, no I/O. `fields` is the list of article keys to compare
+// (generate.mjs passes ARTICLE_TOOL_SCHEMA's own property names, so the
+// comparison can never drift from the schema).
+// ---------------------------------------------------------------------
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(value === undefined ? null : value);
+}
+
+export function changedArticleFields(draft, reviewed, fields) {
+  return (fields || []).filter((f) => canonical(draft?.[f]) !== canonical(reviewed?.[f]));
+}
+
+export function reconcileSelfReviewWithDraft({ draft, reviewed, fields }) {
+  const base = validateSelfReview(reviewed);
+  const reported = Array.isArray(reviewed?.violations_found) ? reviewed.violations_found : [];
+
+  // Nothing to compare against, or a malformed report: change nothing,
+  // pass the existing validation result through. Never infer "clean" from
+  // a comparison that could not actually be made.
+  if (!draft || typeof draft !== 'object' || !reviewed || typeof reviewed !== 'object' || !Array.isArray(fields) || fields.length === 0) {
+    return {
+      draftWasClean: reviewed?.draft_was_clean,
+      violationsFound: reported,
+      noOpEntries: [],
+      changedFields: null,
+      valid: base.valid,
+      errors: base.errors,
+    };
+  }
+
+  const changedFields = changedArticleFields(draft, reviewed, fields);
+
+  if (changedFields.length === 0) {
+    // The article is identical to the draft. There were, as a matter of
+    // fact, zero corrections -- whatever the report fields say.
+    return {
+      draftWasClean: true,
+      violationsFound: [],
+      noOpEntries: reported,
+      changedFields,
+      valid: true,
+      errors: [],
+    };
+  }
+
+  const errors = [...base.errors];
+  if (reviewed.draft_was_clean === true || reported.length === 0) {
+    errors.push(
+      `self-review changed the article (${changedFields.join(', ')}) but reported no correction (draft_was_clean=${JSON.stringify(reviewed.draft_was_clean)}, ${reported.length} entr${reported.length === 1 ? 'y' : 'ies'}). Fails closed: an unreported edit holds for a human read.`,
+    );
+  }
+
+  return {
+    draftWasClean: false,
+    violationsFound: reported,
+    noOpEntries: [],
+    changedFields,
+    valid: errors.length === 0,
+    errors,
+  };
+}
