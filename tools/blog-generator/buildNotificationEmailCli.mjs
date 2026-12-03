@@ -14,7 +14,12 @@
 //   node buildNotificationEmailCli.mjs --kind=rejected-pr --report=<path> --pr-url=<url>
 //   node buildNotificationEmailCli.mjs --kind=published --slug=<slug> --title=<title>
 //   node buildNotificationEmailCli.mjs --kind=failure --reason=<text> [--detail=<text>] --run-url=<url>
-//   node buildNotificationEmailCli.mjs --kind=marker-merged --topic=<text> --marker-file=<path> --pr-url=<url>
+//   node buildNotificationEmailCli.mjs --kind=marker-merged --topic=<text> --marker-file=<path> --pr-url=<url> [--quarantine-file=<path>]
+//
+// --quarantine-file defaults to the real tools/blog-generator/topic-quarantine.json
+// and production never passes it. It exists for pipeline-drill.yml's Drill 3,
+// which needs a quarantine record for its fixture topic and must not write
+// one into the real file (same pattern as markerMerged.mjs's `root`).
 //
 // Never throws past its own top-level catch -- see main()'s wrapper below.
 // This is a notification convenience feature; a bug here must cost a
@@ -65,14 +70,14 @@ const SITE = 'https://temeculavalleyhomes.us';
 // degrades to a missing email rather than a blocked run -- which is the
 // right trade against sending a confident email quoting a retry date that
 // does not exist.
-function quarantineRecordForTopic(topic) {
+function quarantineRecordForTopic(topic, quarantinePath = QUARANTINE_PATH) {
   if (!topic) return null;
-  const records = parseQuarantineState(fs.readFileSync(QUARANTINE_PATH, 'utf8'));
+  const records = parseQuarantineState(fs.readFileSync(quarantinePath, 'utf8'));
   const record = records.find((r) => r.topic === topic);
   if (!record) {
     throw new Error(
       `[buildNotificationEmailCli] merged marker topic ${JSON.stringify(topic)} has no quarantine record in `
-      + `${QUARANTINE_PATH}. Under Model A the quarantine record is the hold and the marker is audit history, so this `
+      + `${quarantinePath}. Under Model A the quarantine record is the hold and the marker is audit history, so this `
       + 'is an ambiguous state -- refusing to report a retry date that does not exist.'
     );
   }
@@ -213,7 +218,7 @@ function buildForKind(kind) {
 
   if (kind === 'marker-merged') {
     const topic = argValue('topic') || null;
-    const record = quarantineRecordForTopic(topic);
+    const record = quarantineRecordForTopic(topic, argValue('quarantine-file') || QUARANTINE_PATH);
     return buildMarkerMergedEmail({
       topic,
       markerFilePath: argValue('marker-file') || null,

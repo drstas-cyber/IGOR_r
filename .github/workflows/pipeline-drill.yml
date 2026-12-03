@@ -210,18 +210,66 @@ jobs:
       # ---------------------------------------------------------------
       # DRILL 3 — the marker-merged EMAIL, built from drill 2's real
       # detection output and actually sent over SMTP (EM-08).
+      #
+      # The builder fails closed when the topic has no quarantine record,
+      # and the fixture topic has none in the real quarantine file. So the
+      # drill writes a SANDBOX quarantine file under $RUNNER_TEMP holding
+      # only the fixture record, and points the builder at it with
+      # --quarantine-file. The real file is neither read nor written here:
+      # generateArticleWorkflow.test.mjs pins generate-article.yml as the
+      # only workflow that touches it, and the safety assertion below
+      # stays meaningful.
+      #
+      # No continue-on-error on the build: the CLI itself never exits
+      # non-zero (production contract), so this step asserts the subject
+      # explicitly and goes red if the email could not be built.
       # ---------------------------------------------------------------
       - name: 'Drill 3: build the marker-merged email'
         id: drill_marker_email
-        continue-on-error: true
+        env:
+          DRILL_TOPIC: ${{ steps.drill_marker.outputs.topic }}
+          DRILL_MARKER_FILE: ${{ steps.drill_marker.outputs.marker_file }}
         run: |
+          set -euo pipefail
+          QDIR="$RUNNER_TEMP/drill-quarantine"
+          rm -rf "$QDIR"
+          mkdir -p "$QDIR"
+          QFILE="$QDIR/drill-quarantine.json"
+          node -e "
+            const fs = require('node:fs');
+            const records = [{
+              topic: process.env.DRILL_TOPIC,
+              status: 'quarantined',
+              rejection_reason: 'identity_incomplete',
+              rejection_count: 1,
+              last_rejected_at: '2026-01-01T00:00:00.000Z',
+              next_eligible_retry_at: '2026-01-08T00:00:00.000Z',
+            }];
+            fs.writeFileSync('$QFILE', JSON.stringify(records, null, 2) + '\n');
+          "
           node tools/blog-generator/buildNotificationEmailCli.mjs \
             --kind=marker-merged \
-            --topic="${{ steps.drill_marker.outputs.topic }}" \
-            --marker-file="${{ steps.drill_marker.outputs.marker_file }}" \
-            --pr-url=https://github.com/${{ github.repository }}/pull/0
+            --topic="$DRILL_TOPIC" \
+            --marker-file="$DRILL_MARKER_FILE" \
+            --pr-url=https://github.com/${{ github.repository }}/pull/0 \
+            --quarantine-file="$QFILE"
+          SUBJECT_LINE=$(grep '^subject=' "$GITHUB_OUTPUT" || true)
+          if [ -z "${SUBJECT_LINE#subject=}" ]; then
+            echo "::error::drill 3 FAILED — the marker-merged email was not built (no subject output)"
+            exit 1
+          fi
+          case "$SUBJECT_LINE" in
+            *"$DRILL_TOPIC"*) ;;
+            *) echo "::error::drill 3 FAILED — subject does not name the fixture topic: $SUBJECT_LINE"; exit 1 ;;
+          esac
+          grep -q 'Попытка №' "$GITHUB_OUTPUT" || { echo "::error::drill 3 FAILED — body is missing the quarantine record's rejection count"; exit 1; }
+          echo "[drill 3] PASS — built: ${SUBJECT_LINE#subject=}"
 
+      # Sends only when the BUILD step produced a subject. The check is on the
+      # build step's own output, not the [ТЕСТ-DRILL]-prefixed string below,
+      # which is never empty and so defeats notify-email's empty-subject guard.
       - name: 'Drill 3: send the marker-merged email'
+        if: steps.drill_marker_email.outputs.subject != ''
         continue-on-error: true
         uses: ./.github/actions/notify-email
         with:
@@ -301,4 +349,4 @@ jobs:
 
       - name: Cleanup — remove drill sandboxes
         if: always()
-        run: rm -rf "$RUNNER_TEMP/drill-publish" "$RUNNER_TEMP/drill-marker" .drill
+        run: rm -rf "$RUNNER_TEMP/drill-publish" "$RUNNER_TEMP/drill-marker" "$RUNNER_TEMP/drill-quarantine" .drill
