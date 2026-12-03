@@ -129,7 +129,15 @@ export function renderReportMarkdown(report) {
       lines.push(`${report.selfReview.violationsFound.length} correction(s) found and fixed:`);
       for (const v of report.selfReview.violationsFound) lines.push(`- ${v}`);
     } else {
-      lines.push('_None — the draft was already clean per the model (`draft_was_clean: true`, zero violations)._');
+      lines.push('_None — the draft was already clean (`draft_was_clean: true`, zero violations)._');
+    }
+    // noOpEntries (2026-12-03): self-review returned the draft unchanged
+    // but still listed entries. Shown for the audit trail, explicitly not
+    // counted -- see reconcileSelfReviewWithDraft() in selfReviewSchema.mjs.
+    if (report.selfReview.noOpEntries?.length) {
+      lines.push('');
+      lines.push(`Not counted — self-review returned the draft unchanged, so the ${report.selfReview.noOpEntries.length} note(s) below describe no edit:`);
+      for (const v of report.selfReview.noOpEntries) lines.push(`- ${v}`);
     }
     lines.push('');
   }

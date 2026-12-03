@@ -2421,6 +2421,59 @@ from the code change alone. If it recurs even once, the deterministic
 backstop is still there to catch it, but the root fix would need
 revisiting, not just re-trusting.
 
+## Self-review confused the site's own domain with the competitor — fixed 2026-12-03
+
+**What happened.** Six article PRs in a row (#90, #93–#97) were held, and the
+blog published nothing for twelve days. All three compliance layers were
+clean on every one. Five of the six were held by the same mistake: the
+self-review pass read the site's own domain, `temeculavalleyhomes.us`, as
+the rule-7 competitor, `temeculavalleyhomes.com`.
+
+- **#90, #96** — it stripped every internal link and rewrote the anchor
+  text as plain prose. `internalLinkRestore.mjs` ran, and skipped all of
+  them ("text not found unwrapped in reviewed html"): it can only re-wrap
+  anchor text that survives verbatim, and the text had been rewritten.
+- **#93, #95, #97** — it changed nothing, but reported 1–2
+  `violations_found` entries that were notes about the links
+  (`draft_was_clean: false`, consistent, so `validateSelfReview` passed).
+  Each was held as "N correction(s)" for an edit that never happened.
+
+**What changed.**
+
+1. `prompt.md` (rule 7, "Internal linking", and the self-review section),
+   the `REVIEW_TOOL` schema description and the self-review user message
+   now say it outright: `.us` is George's own site and links to it are
+   wanted; only `.com` is barred.
+2. `reconcileSelfReviewWithDraft()` in `selfReviewSchema.mjs` compares the
+   article self-review returned with the draft it was given. Identical →
+   zero corrections, and whatever the model listed is kept in
+   `report.selfReview.noOpEntries` (rendered in the PR body as "Not
+   counted"). Different → the entries stand; and if the model claimed a
+   clean draft while the text changed, the run is held as an unreported
+   edit. That second direction is stricter than before.
+3. `computeAllSilent()` is not touched. It reads the same two fields; they
+   now describe what happened to the text.
+
+**Not changed, deliberately.** `internalLinkRestore.mjs` is as it was. Why
+it could not help #90/#96 is pinned by a characterization test
+(`selfReviewOwnDomain.test.mjs`) so the limitation is on record before
+anyone decides what to do about it.
+
+**Consequence to know about.** A run that is gate-clean and whose
+self-review returns the draft unchanged now qualifies as perfectly silent
+and auto-merges, even if the model wrote notes. #93, #95 and #97 would
+have auto-merged under this change.
+
+**Acceptance.** This edits `prompt.md`, so the standing rule at the top of
+that file applies: one supervised article, full manual read, before
+further unattended runs are trusted.
+
+Fixtures: `fixtures/self-review/pr-90.json`, `pr-93.json`, `pr-96.json` —
+real `violations_found` and real reviewed articles; each file's
+`_provenance` block says what is verbatim and what the pipeline did not
+keep.
+
+
 ## Batch-build compliance filter didn't know about the generator's own demotion — fixed 2026-08-12
 
 Real incident, discovered mid-publish while clearing the 2026-08-09/11

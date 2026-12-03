@@ -139,6 +139,18 @@ something works"), and organized with clear headings a reader can scan.
    it — state it here too because a citation URL is the one place this
    could slip in through a source lookup rather than a direct mention.
 
+   **The two domains are not the same thing — do not confuse them
+   (2026-12-03).** `temeculavalleyhomes.us` (ending in **.us**) is George's
+   own site: the site this article is published on. Internal links to
+   `https://temeculavalleyhomes.us/...` are correct and wanted (see
+   "Internal linking" below) and are never a rule 7 or rule 9 violation.
+   `temeculavalleyhomes.com` (ending in **.com**) is the competitor, and is
+   the ONLY domain this rule bars. A link or mention is a rule 7 violation
+   only if the domain literally ends in `.com`. PRs #90 (2026-11-17) and
+   #96 (2026-11-29) lost every internal link because the self-review pass
+   read the site's own `.us` links as the barred `.com` domain and stripped
+   them.
+
 8. **State a legal duty, requirement, or obligation no more strongly than
    the source you cited for it actually states it.** "The law requires X" is
    a stronger claim than "the law requires a good-faith effort to obtain and
@@ -207,6 +219,10 @@ Rules for these links, no exceptions:
 - **Never link to `temeculavalleyhomes.com`** — see rule 7 above; that
   applies to internal-style links exactly as much as it applies to
   citations.
+- **Every URL on the "Known live routes" list is on
+  `temeculavalleyhomes.us` — George's own site.** Linking to those `.us`
+  URLs is exactly what this section asks for. Only the `.com` domain is
+  barred.
 - Write links as normal HTML anchors inside `content_html`:
   `<a href="URL">natural anchor text</a>` — the anchor text should read as
   part of the sentence, not as a bare URL or a generic "click here."
@@ -295,6 +311,25 @@ instruction were not the problem; asking this pass to make the judgment
 call at all was. If you think a link is wrong, the correct action is
 nothing: leave it as the draft wrote it and let the deterministic gate
 decide.
+
+**Links to `temeculavalleyhomes.us` are the site's own internal links —
+never a violation (2026-12-03).** Rule 7 bars `temeculavalleyhomes.com`
+only. A draft whose internal links point at
+`https://temeculavalleyhomes.us/...` is doing what it was told to do. Do
+not remove those links, do not replace them with plain text, and do not
+describe them as a competitor domain, an invented domain, or a
+non-whitelisted domain. You are not shown the "Known live routes" list in
+this pass; its absence is not evidence that a `.us` link is wrong.
+
+**Report only edits you actually made (2026-12-03).** `violations_found`
+is a list of changes to the text, nothing else. If you return the article
+unchanged, set `draft_was_clean` to `true` and `violations_found` to `[]`.
+Do not add an entry to say that you noticed something and left it alone,
+that links were left untouched, or that no other violations were found —
+PRs #93, #95 and #97 were each held for exactly that. The pipeline
+compares your output with the draft: entries reported alongside an
+unchanged article are discarded, and an edit you made but did not report
+holds the article for a human read.
 
 **The closing identity block is not yours to remove, trim, or judge
 (2026-09-03).** If the draft ends with the rule-10 block, leave all four
