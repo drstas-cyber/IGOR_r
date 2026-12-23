@@ -8,12 +8,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { toJsonLdScript, formatArticleDate } from '../src/lib/blog.js';
+import { toJsonLdScript, addLazyLoading, formatArticleDate } from '../src/lib/blog.js';
 import { buildHomepageFaqJsonLd } from '../src/data/homepage-faq.js';
 import { buildRussianFaqJsonLd } from '../src/data/russian-faq.js';
 import { TESTIMONIALS } from '../src/data/testimonials.js';
 import { GOOGLE_REVIEWS_URL } from '../src/lib/reviews.js';
-import { selectRelatedArticles } from '../src/lib/relatedArticles.js';
+import { renderStaticBlogPostHtml, BLOG_POST_CLASSES } from '../src/lib/blogPostMarkup.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -149,7 +149,18 @@ export function buildWebPageJsonLd({ url, name, description }) {
 // exactly one <h1> exists in the whole static shell, inside <noscript>.
 export function patchNoscriptH1(html, h1Text) {
   if (!h1Text) return html;
-  return html.replace(/<h1[^>]*>[\s\S]*?<\/h1>/, `<h1>${htmlEscapeText(h1Text)}</h1>`);
+  // Function replacer: a string replacement would treat $&, $$ and $' in
+  // h1Text as special patterns.
+  return html.replace(/<h1[^>]*>[\s\S]*?<\/h1>/, () => `<h1>${htmlEscapeText(h1Text)}</h1>`);
+}
+
+// Article pages only (2026-12-22): the article's own <h1> is now in the raw
+// HTML inside #root (see src/lib/blogPostMarkup.js), so the sitewide
+// crawler-fallback <noscript> block's <h1> would make a second one. Turn it
+// into a bold paragraph, keeping its text. Must run BEFORE the article
+// markup is inserted, while the noscript <h1> is still the only one.
+export function demoteNoscriptH1(html) {
+  return html.replace(/<h1[^>]*>([\s\S]*?)<\/h1>/, (_m, inner) => `<p><strong>${inner}</strong></p>`);
 }
 
 function extractHelmet(src) {
@@ -208,40 +219,6 @@ function buildTestimonialsNoscriptHtml(testimonials, reviewsUrl) {
     </noscript>`;
 }
 
-// Related-articles crawler-visible fallback (Batch B, AI SEO audit RISK
-// #3, 2026-08-08) — article body content_html is CSR-only (see the
-// 2026-08-07 audit's finding: <div id="root"> is empty in every generated
-// blog file), so RelatedArticles.jsx's hydrated <Link> block is invisible
-// to a raw-HTML/non-JS reader without this. Same noscript-wrapping
-// technique as buildTestimonialsNoscriptHtml() immediately above: inert
-// once React hydrates for any real browser or JS-rendering crawler, never
-// visibly duplicated. Selection reuses selectRelatedArticles() directly
-// (src/lib/relatedArticles.js) — the exact same function
-// RelatedArticles.jsx calls client-side, so the raw-HTML fallback and the
-// hydrated result can never disagree about which articles are related.
-// Plain <a href> here is correct, not a mistake -- this markup only ever
-// exists in static/prerendered HTML (see the module header comment on
-// internal-link conventions); the hydrated component uses <Link>.
-export function buildRelatedArticlesNoscriptHtml(currentSlug, articles) {
-  const related = selectRelatedArticles({ currentSlug, articles, count: 3 });
-  if (related.length === 0) return null;
-
-  const cards = related.map((article) => {
-    const url = `${SITE}/blog/${article.slug}/`;
-    return `<div style="margin-bottom:16px;">
-          <a href="${htmlEscapeAttr(url)}"><strong>${htmlEscapeText(article.title)}</strong></a>
-          <div style="color:#888;font-size:13px;">${htmlEscapeText(formatArticleDate(article.created_at))}</div>
-        </div>`;
-  }).join('\n');
-
-  return `<noscript>
-      <div style="max-width:800px;margin:0 auto;padding:20px 20px 40px;font-family:sans-serif;">
-        <h2>Related articles</h2>
-        ${cards}
-      </div>
-    </noscript>`;
-}
-
 function patchHead(html, seo, routePath) {
   const url = `${SITE}${routePath}`;
   const canonical          = seo.canonical          || url;
@@ -254,48 +231,51 @@ function patchHead(html, seo, routePath) {
   const twitterTitle       = seo.twitterTitle       || title;
   const twitterDescription = seo.twitterDescription || description;
 
+  // Every replacement below uses a function replacer: values (titles,
+  // descriptions) are user/generator text, and a string replacement would
+  // treat $&, $$ and $' in them as special patterns.
   let out = html;
 
   if (seo.htmlLang) {
-    out = out.replace(/<html lang="[^"]*">/, `<html lang="${htmlEscapeAttr(seo.htmlLang)}">`);
+    out = out.replace(/<html lang="[^"]*">/, () => `<html lang="${htmlEscapeAttr(seo.htmlLang)}">`);
   }
 
   if (title) {
-    out = out.replace(/<title>[\s\S]*?<\/title>/,
+    out = out.replace(/<title>[\s\S]*?<\/title>/, () =>
       `<title>${htmlEscapeText(title)}</title>`);
   }
   if (description) {
-    out = out.replace(/<meta\s+name="description"\s+content="[^"]*"\s*\/>/,
+    out = out.replace(/<meta\s+name="description"\s+content="[^"]*"\s*\/>/, () =>
       `<meta name="description" content="${htmlEscapeAttr(description)}" />`);
   }
-  out = out.replace(/<link\s+rel="canonical"\s+href="[^"]*"\s*\/>/,
+  out = out.replace(/<link\s+rel="canonical"\s+href="[^"]*"\s*\/>/, () =>
     `<link rel="canonical" href="${htmlEscapeAttr(canonical)}" />`);
 
   if (robots) {
-    out = out.replace(/<meta\s+name="robots"\s+content="[^"]*"\s*\/>/,
+    out = out.replace(/<meta\s+name="robots"\s+content="[^"]*"\s*\/>/, () =>
       `<meta name="robots" content="${htmlEscapeAttr(robots)}" />`);
   }
 
   if (seo.ogImage) {
-    out = out.replace(/<meta\s+property="og:image"\s+content="[^"]*"\s*\/>/,
+    out = out.replace(/<meta\s+property="og:image"\s+content="[^"]*"\s*\/>/, () =>
       `<meta property="og:image" content="${htmlEscapeAttr(seo.ogImage)}" />`);
-    out = out.replace(/<meta\s+property="og:image:secure_url"\s+content="[^"]*"\s*\/>/,
+    out = out.replace(/<meta\s+property="og:image:secure_url"\s+content="[^"]*"\s*\/>/, () =>
       `<meta property="og:image:secure_url" content="${htmlEscapeAttr(seo.ogImage)}" />`);
   }
   if (seo.twitterImage) {
-    out = out.replace(/<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/>/,
+    out = out.replace(/<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/>/, () =>
       `<meta name="twitter:image" content="${htmlEscapeAttr(seo.twitterImage)}" />`);
   }
 
-  out = out.replace(/<meta\s+property="og:title"\s+content="[^"]*"\s*\/>/,
+  out = out.replace(/<meta\s+property="og:title"\s+content="[^"]*"\s*\/>/, () =>
     `<meta property="og:title" content="${htmlEscapeAttr(ogTitle)}" />`);
-  out = out.replace(/<meta\s+property="og:description"\s+content="[^"]*"\s*\/>/,
+  out = out.replace(/<meta\s+property="og:description"\s+content="[^"]*"\s*\/>/, () =>
     `<meta property="og:description" content="${htmlEscapeAttr(ogDescription)}" />`);
-  out = out.replace(/<meta\s+property="og:url"\s+content="[^"]*"\s*\/>/,
+  out = out.replace(/<meta\s+property="og:url"\s+content="[^"]*"\s*\/>/, () =>
     `<meta property="og:url" content="${htmlEscapeAttr(ogUrl)}" />`);
-  out = out.replace(/<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/>/,
+  out = out.replace(/<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/>/, () =>
     `<meta name="twitter:title" content="${htmlEscapeAttr(twitterTitle)}" />`);
-  out = out.replace(/<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/>/,
+  out = out.replace(/<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/>/, () =>
     `<meta name="twitter:description" content="${htmlEscapeAttr(twitterDescription)}" />`);
 
   return out;
@@ -306,7 +286,9 @@ function writeRouteHtml(routePath, html) {
     ? DIST
     : path.join(DIST, routePath.replace(/^\/|\/$/g, ''));
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'index.html'), html, 'utf8');
+  const file = path.join(dir, 'index.html');
+  fs.writeFileSync(file, html, 'utf8');
+  return file;
 }
 
 function buildSitemap(routes) {
@@ -344,6 +326,93 @@ function buildBlogPostHead(article) {
   return parts.join('\n');
 }
 
+// One article page's full HTML (2026-12-22). Pure, no I/O, exported for
+// tests. Head handling (title, description, canonical, robots, OG/Twitter,
+// JSON-LD) is unchanged from before; what is new is the body:
+//   - the article itself (menu bar, date, <h1>, full content_html, related
+//     articles) is written INSIDE <div id="root">, from
+//     src/lib/blogPostMarkup.js, the same class strings the React components
+//     use. createRoot().render() in src/main.jsx replaces it on first commit.
+//   - the sitewide <noscript> fallback keeps its text but its <h1> becomes a
+//     bold paragraph, so the page has exactly one <h1>.
+//   - the separate related-articles <noscript> block is gone; the related
+//     links are part of the static article instead.
+// Only published articles get the static body. blog-articles.json only ever
+// holds published, compliance-filtered articles (tools/fetch-blog-data.js
+// runs first in the build chain); the check here is a second guard.
+// Every insertion uses a function replacer, so "$" in article text is safe.
+export function buildArticlePageHtml(baseHtml, article, articles) {
+  const routePath = `/blog/${article.slug}/`;
+  const seo = {
+    title: article.title,
+    description: article.meta_description || article.excerpt || '',
+    canonical: `${SITE}${routePath}`,
+    ogImage: article.hero_image_url,
+    twitterImage: article.hero_image_url,
+    robots: 'index, follow',
+  };
+  let html = patchHead(baseHtml, seo, routePath);
+  html = demoteNoscriptH1(html);
+  // Route-specific WebPage — same url/name/description already driving this
+  // article's <title>/<meta description>/canonical above.
+  const articleWebPageLd = toJsonLdScript(buildWebPageJsonLd({ url: seo.canonical, name: seo.title, description: seo.description }));
+  if (articleWebPageLd) {
+    html = html.replace('</head>', () => `  <script type="application/ld+json">${articleWebPageLd}</script>\n</head>`);
+  }
+  const blogHead = buildBlogPostHead(article);
+  if (blogHead) {
+    html = html.replace('</head>', () => `  ${blogHead}\n</head>`);
+  }
+  if (article.published === true) {
+    const staticHtml = renderStaticBlogPostHtml(article, articles);
+    html = html.replace('<div id="root"></div>', () => `<div id="root">${staticHtml}</div>`);
+  }
+  return { html, seo };
+}
+
+// What the build gate checks on one article page's raw HTML. Returns a list
+// of human-readable problems (empty = pass); the caller names the slug.
+export function checkStaticArticleHtml(html, article) {
+  const problems = [];
+  const rootStart = html.indexOf('<div id="root">');
+  if (rootStart < 0) return ['no <div id="root"> in the page'];
+  if (html.startsWith('<div id="root"></div>', rootStart)) problems.push('#root is empty (no static article markup)');
+
+  const h1Count = (html.match(/<h1[\s>]/g) || []).length;
+  if (h1Count !== 1) problems.push(`expected exactly 1 <h1>, found ${h1Count}`);
+  const h1Text = htmlEscapeText(article.title || '');
+  if (!article.title) problems.push('article has no title');
+  else if (!new RegExp(`<h1[^>]*>${h1Text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</h1>`).test(html.slice(rootStart))) problems.push('h1 with the article title missing from #root');
+
+  const date = formatArticleDate(article.created_at);
+  if (!date) problems.push('no displayable date (created_at missing or invalid)');
+  else if (!html.slice(rootStart).includes(`<span class="${BLOG_POST_CLASSES.date}">${htmlEscapeText(date)}</span>`)) problems.push(`date "${date}" missing from #root`);
+
+  const body = addLazyLoading(article.content_html || '');
+  if (!body.trim()) problems.push('article body missing (content_html is empty)');
+  else {
+    const needle = `<div class="blog-prose">${body}</div>`;
+    const count = html.split(needle).length - 1;
+    if (count !== 1) problems.push(count === 0 ? 'full article body missing from #root' : `article body appears ${count} times`);
+  }
+
+  if (/Related articles<\/h2>[\s\S]*Related articles<\/h2>/.test(html)) problems.push('related-articles block appears more than once');
+  return problems;
+}
+
+// The build gate's message lines: one per failing published article, each
+// naming the article's URL path (so its slug) and what is missing. Pure,
+// exported for tests.
+export function collectStaticBodyFailures(pages) {
+  const lines = [];
+  for (const { routePath, html, article } of pages) {
+    if (article.published !== true) continue;
+    const problems = checkStaticArticleHtml(html, article);
+    if (problems.length) lines.push(`${routePath} (slug "${article.slug}"): ${problems.join('; ')}`);
+  }
+  return lines;
+}
+
 // Re-enabled 2026-07-26 — relaunched on the self-hosted, two-gate-verified
 // generator pipeline (tools/blog-generator/), not BabyLoveGrowth.
 // blog-articles.json only ever contains published:true articles (see
@@ -378,50 +447,34 @@ function prerenderBlog(baseHtml, indexable) {
   indexable.push({ path: '/blog/', priority: 0.6, changefreq: 'weekly' });
   console.log(`[seo-prerender] /blog/ (${articles.length} articles)`);
 
+  const builtArticlePages = [];
   for (const article of articles) {
     if (!article.slug) {
       console.warn(`[seo-prerender] blog article ${article.id || '(no id)'} missing slug — skipping`);
       continue;
     }
     const routePath = `/blog/${article.slug}/`;
-    const seo = {
-      title: article.title,
-      description: article.meta_description || article.excerpt || '',
-      canonical: `${SITE}${routePath}`,
-      ogImage: article.hero_image_url,
-      twitterImage: article.hero_image_url,
-      robots: 'index, follow',
-    };
-    let patched = patchHead(baseHtml, seo, routePath);
-    // Route-specific H1 (item 2) — the article's own headline, same field
-    // BlogPostPage.jsx's own <h1>{article.title}</h1> already renders.
-    patched = patchNoscriptH1(patched, article.title);
-    // Route-specific WebPage (item 1) — same url/name/description already
-    // driving this article's <title>/<meta description>/canonical above.
-    const articleWebPageLd = toJsonLdScript(buildWebPageJsonLd({ url: seo.canonical, name: seo.title, description: seo.description }));
-    if (articleWebPageLd) {
-      patched = patched.replace('</head>', `  <script type="application/ld+json">${articleWebPageLd}</script>\n</head>`);
-    }
-    const blogHead = buildBlogPostHead(article);
-    if (blogHead) {
-      patched = patched.replace('</head>', `  ${blogHead}\n</head>`);
-    }
-
-    // Related articles (Batch B, item Part 1) — crawler-visible fallback,
-    // same technique as the homepage testimonials block. See
-    // buildRelatedArticlesNoscriptHtml()'s header comment above.
-    const relatedHtml = buildRelatedArticlesNoscriptHtml(article.slug, articles);
-    if (relatedHtml) {
-      patched = patched.replace('<div id="root"></div>', `<div id="root"></div>\n\n    ${relatedHtml}`);
-    }
-
-    writeRouteHtml(routePath, patched);
+    const { html: patched, seo } = buildArticlePageHtml(baseHtml, article, articles);
+    const writtenFile = writeRouteHtml(routePath, patched);
+    // The gate checks the file as written to disk, not the in-memory string.
+    builtArticlePages.push({ routePath, html: fs.readFileSync(writtenFile, 'utf8'), article });
     indexable.push({ path: routePath, priority: 0.6, changefreq: 'monthly' });
     console.log(`[seo-prerender] ${routePath}`);
     console.log(`    title: ${(seo.title || '(missing)').slice(0, 90)}`);
   }
 
   console.log(`[seo-prerender] blog: ${articles.length + 1} route(s) rendered and indexable (blog index + ${articles.length} article(s))`);
+
+  // Build gate (2026-12-22): every published article must carry its own
+  // title, date and full body in the raw HTML. Fails the build, which also
+  // blocks the Cloudflare Pages deploy (it runs the same npm run build).
+  const bodyCheckFailures = collectStaticBodyFailures(builtArticlePages);
+  if (bodyCheckFailures.length) {
+    console.error(`[seo-prerender] static article body check FAILED for ${bodyCheckFailures.length} article(s):`);
+    for (const line of bodyCheckFailures) console.error(`  - ${line}`);
+    process.exit(1);
+  }
+  console.log(`[seo-prerender] static article body check passed for ${articles.filter((a) => a.slug && a.published === true).length} published article(s)`);
 }
 
 function main() {

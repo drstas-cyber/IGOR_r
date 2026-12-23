@@ -3,6 +3,9 @@ import { Link } from 'react-router-dom';
 import articles from '@/data/blog-articles.json';
 import { formatArticleDate } from '@/lib/blog';
 import { selectRelatedArticles } from '@/lib/relatedArticles';
+// Class strings shared with the static copy of this block in the raw HTML
+// (src/lib/blogPostMarkup.js, written by tools/seo-prerender.js).
+import { RELATED_CLASSES, RELATED_HEADING, RELATED_COUNT } from '@/lib/blogPostMarkup';
 
 // Batch B, AI SEO audit RISK #3 (2026-08-08) — deterministic, no-LLM
 // related-articles block. Selection logic lives in
@@ -13,23 +16,23 @@ import { selectRelatedArticles } from '@/lib/relatedArticles';
 // link above it). Renders nothing if there are 0 related articles
 // (graceful degradation — a 1-article blog never shows an empty section).
 export default function RelatedArticles({ currentSlug }) {
-  const related = selectRelatedArticles({ currentSlug, articles, count: 3 });
+  const related = selectRelatedArticles({ currentSlug, articles, count: RELATED_COUNT });
   if (related.length === 0) return null;
 
   return (
-    <section className="mt-12 pt-8 border-t border-white/10">
-      <h2 className="font-serif text-xl text-white font-bold mb-5">Related articles</h2>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+    <section className={RELATED_CLASSES.section}>
+      <h2 className={RELATED_CLASSES.heading}>{RELATED_HEADING}</h2>
+      <div className={RELATED_CLASSES.grid}>
         {related.map((article) => (
           <Link
             key={article.slug}
             to={`/blog/${article.slug}/`}
-            className="bg-[#12384a] rounded-xl p-5 border border-white/10 hover:border-[#C8920A]/50 transition-colors flex flex-col"
+            className={RELATED_CLASSES.card}
           >
-            <span className="text-gray-400 text-xs uppercase tracking-wide mb-2">
+            <span className={RELATED_CLASSES.cardDate}>
               {formatArticleDate(article.created_at)}
             </span>
-            <span className="font-serif text-base text-white font-bold leading-snug">
+            <span className={RELATED_CLASSES.cardTitle}>
               {article.title}
             </span>
           </Link>
