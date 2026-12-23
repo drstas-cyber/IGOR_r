@@ -6,6 +6,10 @@ import Footer from './Footer';
 import RelatedArticles from './RelatedArticles';
 import articles from '@/data/blog-articles.json';
 import { formatArticleDate, addLazyLoading, toJsonLdScript } from '@/lib/blog';
+// Class strings shared with the static article markup that
+// tools/seo-prerender.js writes into the raw HTML (src/lib/blogPostMarkup.js).
+// Change them there, not here, so the two stay identical.
+import { BLOG_POST_CLASSES, BACK_TO_BLOG_LABEL } from '@/lib/blogPostMarkup';
 
 export default function BlogPostPage() {
   const { slug } = useParams();
@@ -70,16 +74,16 @@ export default function BlogPostPage() {
       </Helmet>
 
       <Navigation />
-      <main className="bg-[#0D2E3A] min-h-screen">
-        <article className="max-w-3xl mx-auto px-4 pt-10 pb-16">
-          <Link to="/blog/" className="text-[#C8920A] text-sm font-semibold hover:underline">
-            ← Back to Blog
+      <main className={BLOG_POST_CLASSES.main}>
+        <article className={BLOG_POST_CLASSES.article}>
+          <Link to="/blog/" className={BLOG_POST_CLASSES.backLink}>
+            {BACK_TO_BLOG_LABEL}
           </Link>
 
-          <span className="text-gray-400 text-xs uppercase tracking-wide mt-6 block">
+          <span className={BLOG_POST_CLASSES.date}>
             {formatArticleDate(article.created_at)}
           </span>
-          <h1 className="font-serif text-[30px] sm:text-[38px] text-white font-bold leading-tight mt-2 mb-6">
+          <h1 className={BLOG_POST_CLASSES.h1}>
             {article.title}
           </h1>
 
@@ -89,11 +93,11 @@ export default function BlogPostPage() {
               alt={article.title}
               loading="lazy"
               decoding="async"
-              className="w-full rounded-xl mb-8 object-cover"
+              className={BLOG_POST_CLASSES.heroImage}
             />
           )}
 
-          <div className="blog-prose" dangerouslySetInnerHTML={{ __html: contentHtml }} />
+          <div className={BLOG_POST_CLASSES.prose} dangerouslySetInnerHTML={{ __html: contentHtml }} />
 
           <RelatedArticles currentSlug={article.slug} />
         </article>

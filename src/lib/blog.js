@@ -5,7 +5,12 @@ export function formatArticleDate(dateStr) {
   if (!dateStr) return '';
   const d = new Date(dateStr);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+  // Display only, always in the business's own timezone (2026-12-22). Without
+  // a timeZone the date depended on where the code ran: the build (UTC) and a
+  // visitor's browser (usually Pacific) could show different days for the
+  // same article, which became visible once the static article markup was
+  // replaced by the React render. created_at and JSON-LD are unchanged.
+  return d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'America/Los_Angeles' });
 }
 
 // Adds loading="lazy"/decoding="async" to <img> tags in raw API HTML that

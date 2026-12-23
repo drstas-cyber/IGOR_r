@@ -1,6 +1,18 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildWebPageJsonLd, patchNoscriptH1, HOMEPAGE_ITEMLIST_JSONLD, HOMEPAGE_SERVICE_JSONLD, buildRelatedArticlesNoscriptHtml } from './seo-prerender.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  buildWebPageJsonLd, patchNoscriptH1, demoteNoscriptH1, HOMEPAGE_ITEMLIST_JSONLD, HOMEPAGE_SERVICE_JSONLD,
+  buildArticlePageHtml, checkStaticArticleHtml, collectStaticBodyFailures,
+} from './seo-prerender.js';
+import {
+  renderStaticBlogPostHtml, renderStaticNavHtml, BLOG_POST_CLASSES, NAV_CLASSES, RELATED_CLASSES,
+} from '../src/lib/blogPostMarkup.js';
+import { formatArticleDate } from '../src/lib/blog.js';
+
+const COMPONENTS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'components');
 
 function article(overrides = {}) {
   return {
@@ -151,45 +163,250 @@ describe('regression: an unpatched shell H1 is identical on every route', () => 
 // === '/'` branch) rather than by these constants themselves — these tests
 // just confirm the constants that DO get scoped are still intact/valid
 // after being moved out of index.html verbatim.
-// Batch B, AI SEO audit RISK #3 (2026-08-08) — related-articles crawler
-// fallback. Selection itself is tested exhaustively in
-// src/lib/relatedArticles.test.mjs; these tests cover only the HTML-
-// building/injection layer specific to this file.
-describe('buildRelatedArticlesNoscriptHtml — crawler-visible related-articles fallback (2026-08-08)', () => {
+// Static article body in the raw HTML (2026-12-22). Article bodies used to
+// be CSR-only: #root was empty in every /blog/<slug>/ file, so crawlers that
+// don't run JavaScript saw no article text. buildArticlePageHtml() now writes
+// the article inside #root (src/lib/blogPostMarkup.js); checkStaticArticleHtml()
+// is the build gate. These tests use a small fixture of the real shell's
+// shape (head tags patchHead() rewrites, empty #root, sitewide <noscript>
+// with its own <h1>).
+function shellFixture() {
+  return `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <title>Temecula Valley Homes</title>
+    <meta name="description" content="shell description" />
+    <link rel="canonical" href="https://temeculavalleyhomes.us/" />
+    <meta name="robots" content="index, follow" />
+    <meta property="og:title" content="shell" />
+    <meta property="og:description" content="shell" />
+    <meta property="og:url" content="https://temeculavalleyhomes.us/" />
+    <meta property="og:image" content="https://temeculavalleyhomes.us/og.jpg" />
+    <meta property="og:image:secure_url" content="https://temeculavalleyhomes.us/og.jpg" />
+    <meta name="twitter:title" content="shell" />
+    <meta name="twitter:description" content="shell" />
+    <meta name="twitter:image" content="https://temeculavalleyhomes.us/og.jpg" />
+  </head>
+  <body>
+    <div id="root"></div>
+
+    <!-- SEO + AI crawler fallback content -->
+    <noscript>
+      <div>
+        <h1>Temecula Valley Homes For Sale — George Khazanovskiy, Realtor</h1>
+        <p>Contact George</p>
+      </div>
+    </noscript>
+  </body>
+</html>`;
+}
+
+function blogArticle(overrides = {}) {
+  return article({
+    published: true,
+    hero_image_url: null,
+    content_html: '<h2>Section</h2><p>First paragraph.</p><p>Second paragraph.</p>',
+    jsonLd: { '@context': 'https://schema.org', '@type': 'Article', headline: 'x' },
+    ...overrides,
+  });
+}
+
+const DOLLAR_BODY = "<p>The fee is $20. Patterns: $& and $$ and $' and $` stay literal.</p><p>Second $1 paragraph.</p>";
+
+describe('buildArticlePageHtml — article body in the raw HTML (2026-12-22)', () => {
   const POOL = [
-    article({ slug: 'current', title: 'Understanding HOA Fees', keywords: ['hoa fees'] }),
-    article({ slug: 'related-1', title: 'HOA Fees Explained', keywords: ['hoa fees'], created_at: '2026-08-02T00:00:00.000Z' }),
-    article({ slug: 'related-2', title: 'Planned Community Guide', keywords: ['hoa fees'], created_at: '2026-08-03T00:00:00.000Z' }),
+    blogArticle({ slug: 'current', title: 'Understanding HOA Fees', keywords: ['hoa fees'] }),
+    blogArticle({ slug: 'related-1', title: 'HOA Fees Explained', keywords: ['hoa fees'], created_at: '2026-08-02T18:00:00.000Z' }),
+    blogArticle({ slug: 'related-2', title: 'Planned Community Guide', keywords: ['hoa fees'], created_at: '2026-08-03T18:00:00.000Z' }),
   ];
 
-  test('renders an <a href> per related article, using SITE + /blog/<slug>/', () => {
-    const html = buildRelatedArticlesNoscriptHtml('current', POOL);
-    assert.match(html, /<a href="https:\/\/temeculavalleyhomes\.us\/blog\/related-1\/">/);
-    assert.match(html, /<a href="https:\/\/temeculavalleyhomes\.us\/blog\/related-2\/">/);
+  test('puts the h1, date and full body inside #root', () => {
+    const { html } = buildArticlePageHtml(shellFixture(), POOL[0], POOL);
+    const root = html.slice(html.indexOf('<div id="root">'), html.indexOf('<!-- SEO + AI crawler fallback content -->'));
+    assert.match(root, /<h1 class="[^"]+">Understanding HOA Fees<\/h1>/);
+    assert.ok(root.includes(`<span class="${BLOG_POST_CLASSES.date}">${formatArticleDate(POOL[0].created_at)}</span>`));
+    assert.ok(root.includes('<div class="blog-prose"><h2>Section</h2><p>First paragraph.</p><p>Second paragraph.</p></div>'));
+    assert.ok(root.startsWith('<div id="root"><nav '), 'static menu bar first, like the React page');
   });
 
-  test('never links to the current article itself', () => {
-    const html = buildRelatedArticlesNoscriptHtml('current', POOL);
-    assert.doesNotMatch(html, /\/blog\/current\//);
+  test('exactly one <h1> in the page: the sitewide noscript <h1> is demoted, its text kept', () => {
+    const { html } = buildArticlePageHtml(shellFixture(), POOL[0], POOL);
+    assert.equal((html.match(/<h1[\s>]/g) || []).length, 1);
+    assert.match(html, /<noscript>[\s\S]*<p><strong>Temecula Valley Homes For Sale — George Khazanovskiy, Realtor<\/strong><\/p>[\s\S]*<\/noscript>/);
   });
 
-  test('wrapped in <noscript> — inert once React hydrates, matches buildTestimonialsNoscriptHtml\'s technique', () => {
-    const html = buildRelatedArticlesNoscriptHtml('current', POOL);
-    assert.match(html, /^<noscript>/);
-    assert.match(html, /<\/noscript>$/);
+  test('related articles appear once, inside #root, and not as a separate <noscript> block', () => {
+    const { html } = buildArticlePageHtml(shellFixture(), POOL[0], POOL);
+    assert.equal(html.split('Related articles</h2>').length - 1, 1);
+    const root = html.slice(html.indexOf('<div id="root">'), html.indexOf('<!-- SEO + AI crawler fallback content -->'));
+    assert.match(root, /href="\/blog\/related-1\/"/);
+    assert.match(root, /href="\/blog\/related-2\/"/);
+    assert.doesNotMatch(root, /href="\/blog\/current\/"/, 'never links to itself');
+    assert.doesNotMatch(html, /<noscript>\s*<div[^>]*>\s*<h2>Related/);
   });
 
-  test('returns null (not empty string, not a broken block) when there are no other articles', () => {
-    const html = buildRelatedArticlesNoscriptHtml('current', [POOL[0]]);
-    assert.equal(html, null);
+  test('"$" in the title, description and body is kept literally (function replacers)', () => {
+    const a = blogArticle({ slug: 'dollar', title: 'A $& Title $$ with $\' signs', meta_description: 'Costs $20 and $& more', content_html: DOLLAR_BODY });
+    const { html } = buildArticlePageHtml(shellFixture(), a, [a]);
+    assert.ok(html.includes('<div class="blog-prose">' + DOLLAR_BODY + '</div>'), 'body unchanged');
+    assert.ok(html.includes('<title>A $&amp; Title $$ with $\' signs</title>'));
+    assert.ok(html.includes('<meta name="description" content="Costs $20 and $&amp; more" />'));
+    assert.ok(html.includes('<h1 class="' + BLOG_POST_CLASSES.h1 + '">A $&amp; Title $$ with $\' signs</h1>'));
+    assert.deepEqual(checkStaticArticleHtml(html, a), []);
   });
 
-  test('html-escapes article titles', () => {
-    const html = buildRelatedArticlesNoscriptHtml('current', [
-      POOL[0],
-      article({ slug: 'xss', title: 'Buyers & Sellers <script>', keywords: ['hoa fees'] }),
-    ]);
-    assert.match(html, /Buyers &amp; Sellers &lt;script&gt;/);
+  test('null hero image: no <img>, shell og:image/twitter:image left untouched, still passes the gate', () => {
+    const a = blogArticle({ slug: 'no-hero', hero_image_url: null });
+    const { html } = buildArticlePageHtml(shellFixture(), a, [a]);
+    assert.doesNotMatch(html.slice(html.indexOf('<div id="root">')), /<img /);
+    assert.ok(html.includes('<meta property="og:image" content="https://temeculavalleyhomes.us/og.jpg" />'));
+    assert.deepEqual(checkStaticArticleHtml(html, a), []);
+  });
+
+  test('hero image present: rendered like BlogPostPage.jsx (lazy, async, same classes)', () => {
+    const a = blogArticle({ slug: 'hero', hero_image_url: 'https://example.com/h.jpg' });
+    const { html } = buildArticlePageHtml(shellFixture(), a, [a]);
+    assert.ok(html.includes(`<img src="https://example.com/h.jpg" alt="Understanding HOA Fees" loading="lazy" decoding="async" class="${BLOG_POST_CLASSES.heroImage}">`));
+    assert.ok(html.includes('<meta property="og:image" content="https://example.com/h.jpg" />'));
+  });
+
+  test('an unpublished article gets no static body (#root stays empty)', () => {
+    const a = blogArticle({ slug: 'draft', published: false });
+    const { html } = buildArticlePageHtml(shellFixture(), a, [a]);
+    assert.ok(html.includes('<div id="root"></div>'));
+    assert.doesNotMatch(html, /First paragraph/);
+  });
+
+  test('html-escapes titles in the h1 and in related cards', () => {
+    const a = blogArticle({ slug: 'a', title: 'Buyers & Sellers <script>', keywords: ['k'] });
+    const b = blogArticle({ slug: 'b', title: 'Fees & <b>Taxes</b>', keywords: ['k'] });
+    const { html } = buildArticlePageHtml(shellFixture(), a, [a, b]);
+    assert.ok(html.includes('>Buyers &amp; Sellers &lt;script&gt;</h1>'));
+    assert.ok(html.includes('>Fees &amp; &lt;b&gt;Taxes&lt;/b&gt;</span>'));
+  });
+});
+
+describe('demoteNoscriptH1 (2026-12-22)', () => {
+  test('turns the first <h1> into a bold paragraph with the same text', () => {
+    assert.equal(demoteNoscriptH1('<noscript><h1 class="x">Hi &amp; bye</h1></noscript>'), '<noscript><p><strong>Hi &amp; bye</strong></p></noscript>');
+  });
+  test('no-op when there is no <h1>', () => {
+    assert.equal(demoteNoscriptH1('<p>none</p>'), '<p>none</p>');
+  });
+});
+
+describe('patchNoscriptH1 — "$" in the text is kept literally (2026-12-22)', () => {
+  test('$&, $$ and $\' are not treated as replacement patterns', () => {
+    const out = patchNoscriptH1('<noscript><h1>old</h1></noscript>', "Fees $& $$ $' $20");
+    assert.equal(out, "<noscript><h1>Fees $&amp; $$ $' $20</h1></noscript>");
+  });
+});
+
+describe('build gate — checkStaticArticleHtml / collectStaticBodyFailures (2026-12-22)', () => {
+  const page = (a) => ({ routePath: `/blog/${a.slug}/`, html: buildArticlePageHtml(shellFixture(), a, [a]).html, article: a });
+
+  test('passes for a normal published article', () => {
+    assert.deepEqual(collectStaticBodyFailures([page(blogArticle())]), []);
+  });
+
+  test('empty #root: the error names the slug and what is missing (null-hero article)', () => {
+    const a = blogArticle({ slug: 'null-hero-article', hero_image_url: null });
+    const p = page(a);
+    p.html = p.html.replace(/<div id="root">[\s\S]*?<\/main><\/div>/, () => '<div id="root"></div>');
+    const [line, ...rest] = collectStaticBodyFailures([p]);
+    assert.equal(rest.length, 0);
+    assert.match(line, /^\/blog\/null-hero-article\/ \(slug "null-hero-article"\): /);
+    assert.match(line, /#root is empty/);
+    assert.match(line, /expected exactly 1 <h1>, found 0/);
+    assert.match(line, /full article body missing from #root/);
+  });
+
+  test('body missing on a "$" article: the error names the slug and says the body is missing', () => {
+    const a = blogArticle({ slug: 'dollar-article', content_html: DOLLAR_BODY });
+    const p = page(a);
+    p.html = p.html.replace('<div class="blog-prose">' + DOLLAR_BODY + '</div>', () => '<div class="blog-prose"></div>');
+    const lines = collectStaticBodyFailures([p]);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /^\/blog\/dollar-article\/ \(slug "dollar-article"\): full article body missing from #root$/);
+  });
+
+  test('a second <h1> is reported', () => {
+    const a = blogArticle({ slug: 'two-h1' });
+    const p = page(a);
+    p.html = p.html.replace('<p><strong>Temecula Valley', () => '<h1>Temecula Valley');
+    assert.match(collectStaticBodyFailures([p])[0], /expected exactly 1 <h1>, found 2/);
+  });
+
+  test('empty content_html and missing date are reported by name', () => {
+    const a = blogArticle({ slug: 'empty', content_html: '', created_at: undefined });
+    const line = collectStaticBodyFailures([page(a)])[0];
+    assert.match(line, /article body missing \(content_html is empty\)/);
+    assert.match(line, /no displayable date/);
+  });
+
+  test('unpublished articles are not checked', () => {
+    const a = blogArticle({ slug: 'draft', published: false });
+    assert.deepEqual(collectStaticBodyFailures([page(a)]), []);
+  });
+});
+
+// Keeping the static markup and the React components in sync: the class
+// strings live once, in src/lib/blogPostMarkup.js. These read the component
+// sources (Node can't import JSX) to make sure they still use the shared
+// constants instead of drifting back to their own copies.
+describe('static markup and React components share their class strings (2026-12-22)', () => {
+  const read = (f) => fs.readFileSync(path.join(COMPONENTS_DIR, f), 'utf8');
+
+  test('Navigation.jsx uses NAV_CLASSES for every element the static menu bar renders', () => {
+    const src = read('Navigation.jsx');
+    for (const key of ['nav', 'inner', 'row', 'brandLink', 'brandName', 'brandTagline', 'links', 'link', 'actions', 'ruLink', 'callButton', 'callLabelWide', 'callLabelNarrow']) {
+      assert.ok(src.includes(`NAV_CLASSES.${key}`), `Navigation.jsx should use NAV_CLASSES.${key}`);
+    }
+    assert.ok(!/className="/.test(src), 'Navigation.jsx should have no literal className strings');
+  });
+
+  test('BlogPostPage.jsx uses BLOG_POST_CLASSES for the article (found-article branch)', () => {
+    const src = read('BlogPostPage.jsx');
+    for (const key of ['main', 'article', 'backLink', 'date', 'h1', 'heroImage', 'prose']) {
+      assert.ok(src.includes(`BLOG_POST_CLASSES.${key}`), `BlogPostPage.jsx should use BLOG_POST_CLASSES.${key}`);
+    }
+  });
+
+  test('RelatedArticles.jsx uses RELATED_CLASSES and has no literal className strings', () => {
+    const src = read('RelatedArticles.jsx');
+    for (const key of ['section', 'heading', 'grid', 'card', 'cardDate', 'cardTitle']) {
+      assert.ok(src.includes(`RELATED_CLASSES.${key}`), `RelatedArticles.jsx should use RELATED_CLASSES.${key}`);
+    }
+    assert.ok(!/className="/.test(src));
+  });
+
+  test('the static markup uses the same constants', () => {
+    const nav = renderStaticNavHtml();
+    for (const key of ['nav', 'inner', 'row', 'brandLink', 'brandName', 'brandTagline', 'links', 'link', 'actions', 'ruLink', 'callLabelWide', 'callLabelNarrow']) {
+      assert.ok(nav.includes(`class="${NAV_CLASSES[key]}"`), `static nav should use NAV_CLASSES.${key}`);
+    }
+    const a = blogArticle({ slug: 'a', keywords: ['k'] });
+    const b = blogArticle({ slug: 'b', keywords: ['k'] });
+    const html = renderStaticBlogPostHtml(a, [a, b]);
+    for (const key of ['main', 'article', 'backLink', 'date', 'h1', 'prose']) {
+      assert.ok(html.includes(`class="${BLOG_POST_CLASSES[key]}"`), `static article should use BLOG_POST_CLASSES.${key}`);
+    }
+    for (const key of Object.keys(RELATED_CLASSES)) {
+      assert.ok(html.includes(`class="${RELATED_CLASSES[key]}"`), `static related block should use RELATED_CLASSES.${key}`);
+    }
+  });
+});
+
+describe('formatArticleDate — America/Los_Angeles, display only (2026-12-22)', () => {
+  test('a UTC timestamp after midnight UTC but before midnight Pacific shows the Pacific date', () => {
+    assert.equal(formatArticleDate('2026-12-23T01:14:35.000Z'), 'December 22, 2026');
+  });
+  test('the same day in both timezones is unchanged', () => {
+    assert.equal(formatArticleDate('2026-12-22T20:00:00.000Z'), 'December 22, 2026');
+  });
+  test('invalid or missing input still returns an empty string', () => {
+    assert.equal(formatArticleDate(''), '');
+    assert.equal(formatArticleDate('not a date'), '');
   });
 });
 
