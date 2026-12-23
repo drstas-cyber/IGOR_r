@@ -359,7 +359,7 @@ describe('static markup and React components share their class strings (2026-12-
 
   test('Navigation.jsx uses NAV_CLASSES for every element the static menu bar renders', () => {
     const src = read('Navigation.jsx');
-    for (const key of ['nav', 'inner', 'row', 'brandLink', 'brandName', 'brandTagline', 'links', 'link', 'actions', 'ruLink', 'callButton', 'callLabelWide', 'callLabelNarrow']) {
+    for (const key of ['nav', 'inner', 'row', 'brandLink', 'brandName', 'brandTagline', 'links', 'link', 'actions', 'ruLink', 'callLink', 'callButton', 'callLabelWide', 'callLabelNarrow', 'menuButton', 'menuPanel', 'menuList', 'menuLink']) {
       assert.ok(src.includes(`NAV_CLASSES.${key}`), `Navigation.jsx should use NAV_CLASSES.${key}`);
     }
     assert.ok(!/className="/.test(src), 'Navigation.jsx should have no literal className strings');
@@ -382,7 +382,7 @@ describe('static markup and React components share their class strings (2026-12-
 
   test('the static markup uses the same constants', () => {
     const nav = renderStaticNavHtml();
-    for (const key of ['nav', 'inner', 'row', 'brandLink', 'brandName', 'brandTagline', 'links', 'link', 'actions', 'ruLink', 'callLabelWide', 'callLabelNarrow']) {
+    for (const key of ['nav', 'inner', 'row', 'brandLink', 'brandName', 'brandTagline', 'links', 'link', 'actions', 'ruLink', 'callLink', 'callLabelWide', 'callLabelNarrow', 'menuButton', 'menuPanel', 'menuList', 'menuLink']) {
       assert.ok(nav.includes(`class="${NAV_CLASSES[key]}"`), `static nav should use NAV_CLASSES.${key}`);
     }
     const a = blogArticle({ slug: 'a', keywords: ['k'] });
@@ -393,6 +393,37 @@ describe('static markup and React components share their class strings (2026-12-
     }
     for (const key of Object.keys(RELATED_CLASSES)) {
       assert.ok(html.includes(`class="${RELATED_CLASSES[key]}"`), `static related block should use RELATED_CLASSES.${key}`);
+    }
+  });
+});
+
+// Mobile menu on Navigation.jsx pages (2026-12-22). The static copy is the
+// component's first render: menu closed, panel hidden, same 6 links.
+describe('static menu bar — closed mobile menu and header colors (2026-12-22)', () => {
+  const nav = renderStaticNavHtml();
+
+  test('closed menu button with aria-label, aria-expanded="false" and aria-controls pointing at the panel', () => {
+    assert.match(nav, /<button type="button" class="[^"]*md:hidden[^"]*" aria-label="Menu" aria-expanded="false" aria-controls="subpage-nav-menu">☰<\/button>/);
+    assert.match(nav, /<div id="subpage-nav-menu" class="[^"]*" hidden="">/);
+  });
+
+  test('the panel holds the same 6 links as the desktop row, in the same order', () => {
+    const panel = nav.slice(nav.indexOf('id="subpage-nav-menu"'));
+    const desktop = nav.slice(nav.indexOf(`class="${NAV_CLASSES.links}"`), nav.indexOf(`class="${NAV_CLASSES.actions}"`));
+    const hrefs = (h) => [...h.matchAll(/<a [^>]*href="([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(hrefs(panel).length, 6);
+    assert.deepEqual(hrefs(panel), hrefs(desktop));
+  });
+
+  test('tel: link unchanged, Call button out of the tab order, gold colors', () => {
+    assert.match(nav, /<a class="[^"]*" href="tel:\+16192772766"><button tabindex="-1" class="[^"]*bg-\[#C8920A\][^"]*text-\[#12202A\][^"]*">/);
+    assert.match(NAV_CLASSES.brandName, /text-\[#C8920A\]/);
+    assert.doesNotMatch(NAV_CLASSES.brandName, /text-accent/);
+  });
+
+  test('callButtonRendered contains every class passed to <Button> (keeps the static copy honest)', () => {
+    for (const cls of NAV_CLASSES.callButton.split(' ')) {
+      assert.ok(NAV_CLASSES.callButtonRendered.split(' ').includes(cls), `callButtonRendered is missing "${cls}"`);
     }
   });
 });
