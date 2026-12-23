@@ -6,7 +6,11 @@ import { fileURLToPath } from 'node:url';
 import {
   buildWebPageJsonLd, patchNoscriptH1, demoteNoscriptH1, HOMEPAGE_ITEMLIST_JSONLD, HOMEPAGE_SERVICE_JSONLD,
   buildArticlePageHtml, checkStaticArticleHtml, collectStaticBodyFailures,
+  buildSitemap, articleLastmod,
 } from './seo-prerender.js';
+import {
+  generateLlmsTxt, buildBlogEntries, resolveConstant, absoluteUrl, SITE as LLMS_SITE,
+} from './generate-llms.js';
 import {
   renderStaticBlogPostHtml, renderStaticNavHtml, BLOG_POST_CLASSES, NAV_CLASSES, RELATED_CLASSES,
 } from '../src/lib/blogPostMarkup.js';
@@ -456,5 +460,98 @@ describe('HOMEPAGE_ITEMLIST_JSONLD / HOMEPAGE_SERVICE_JSONLD — moved verbatim 
   test('both constants parse cleanly through JSON.stringify/parse (schema-valid JSON)', () => {
     assert.doesNotThrow(() => JSON.parse(JSON.stringify(HOMEPAGE_ITEMLIST_JSONLD)));
     assert.doesNotThrow(() => JSON.parse(JSON.stringify(HOMEPAGE_SERVICE_JSONLD)));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// sitemap.xml <lastmod> (2026-12-23): articles carry updated_at, else
+// created_at; every other URL has none. No build date anywhere.
+describe('sitemap lastmod', () => {
+  test('articleLastmod prefers updated_at, falls back to created_at, else null', () => {
+    assert.equal(articleLastmod({ created_at: '2026-12-03T12:14:11.162Z' }), '2026-12-03T12:14:11.162Z');
+    assert.equal(articleLastmod({ created_at: '2026-12-03T12:14:11.162Z', updated_at: '2026-12-20T08:00:00Z' }), '2026-12-20T08:00:00.000Z');
+    assert.equal(articleLastmod({ created_at: '2026-12-03T12:14:11.162Z', updated_at: 'not a date' }), '2026-12-03T12:14:11.162Z');
+    assert.equal(articleLastmod({}), null);
+    assert.equal(articleLastmod({ created_at: 'garbage' }), null);
+  });
+
+  test('buildSitemap writes <lastmod> only where a route has one, never the build date', () => {
+    const xml = buildSitemap([
+      { path: '/', priority: 1.0, changefreq: 'weekly' },
+      { path: '/blog/', priority: 0.6, changefreq: 'weekly' },
+      { path: '/blog/a/', priority: 0.6, changefreq: 'monthly', lastmod: '2026-12-03T12:14:11.162Z' },
+      { path: '/blog/b/', priority: 0.6, changefreq: 'monthly' },
+    ]);
+    const urls = [...xml.matchAll(/<url>([\s\S]*?)<\/url>/g)].map((m) => m[1]);
+    assert.equal(urls.length, 4);
+    assert.deepEqual(urls.map((u) => u.match(/<loc>(.*?)<\/loc>/)[1]), [
+      'https://temeculavalleyhomes.us/', 'https://temeculavalleyhomes.us/blog/',
+      'https://temeculavalleyhomes.us/blog/a/', 'https://temeculavalleyhomes.us/blog/b/',
+    ]);
+    assert.ok(!urls[0].includes('<lastmod>'));
+    assert.ok(!urls[1].includes('<lastmod>'));
+    assert.ok(urls[2].includes('<lastmod>2026-12-03T12:14:11.162Z</lastmod>'));
+    assert.ok(!urls[3].includes('<lastmod>'));
+    const today = new Date().toISOString().slice(0, 10);
+    assert.ok(!xml.includes(`<lastmod>${today}`), 'no build-date lastmod');
+    assert.ok(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
+    assert.equal((xml.match(/<urlset /g) || []).length, 1);
+    assert.ok(xml.trimEnd().endsWith('</urlset>'));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// llms.txt (2026-12-23): absolute URLs, the blog index, and every published
+// article from the same data the site uses.
+describe('llms.txt', () => {
+  const pages = [
+    { url: '/contact/', title: 'Contact', description: 'Contact page' },
+    { url: '/blog/', title: 'Blog', description: 'Blog index' },
+  ];
+  const articles = [
+    { slug: 'older', title: 'Older one', meta_description: 'Old desc', created_at: '2026-10-01T00:00:00Z', published: true },
+    { slug: 'newer', title: 'Newer [one]', meta_description: 'New\ndesc with $& and $1', created_at: '2026-12-01T00:00:00Z', published: true },
+    { slug: 'draft', title: 'Draft', meta_description: 'x', created_at: '2026-12-02T00:00:00Z', published: false },
+    { slug: 'nopub', title: 'No flag', meta_description: 'x', created_at: '2026-12-02T00:00:00Z' },
+    { slug: 'older', title: 'Older one dup', meta_description: 'dup', created_at: '2026-09-01T00:00:00Z', published: true },
+    { title: 'No slug', published: true },
+  ];
+
+  test('every published article once, newest first, no unpublished, absolute URLs', () => {
+    const out = generateLlmsTxt(pages, articles);
+    const lines = out.split('\n').filter((l) => l.startsWith('- ['));
+    assert.equal(lines.length, 4);
+    assert.ok(!/\]\(\//.test(out), 'no relative links');
+    assert.ok(out.includes('- [Contact](https://temeculavalleyhomes.us/contact/): Contact page'));
+    assert.ok(out.includes('- [Blog](https://temeculavalleyhomes.us/blog/): Blog index'));
+    const blog = out.split('## Blog articles\n')[1].trim().split('\n');
+    assert.deepEqual(blog, [
+      '- [Newer \\[one\\]](https://temeculavalleyhomes.us/blog/newer/): New desc with $& and $1',
+      '- [Older one](https://temeculavalleyhomes.us/blog/older/): Old desc',
+    ]);
+    assert.ok(!out.includes('/blog/draft/') && !out.includes('/blog/nopub/'));
+  });
+
+  test('no Blog articles section when there are none; helpers behave', () => {
+    assert.ok(!generateLlmsTxt(pages, []).includes('## Blog articles'));
+    assert.deepEqual(buildBlogEntries(null), []);
+    assert.equal(absoluteUrl('/x/'), 'https://temeculavalleyhomes.us/x/');
+    assert.equal(absoluteUrl('https://example.com/y'), 'https://example.com/y');
+    assert.equal(LLMS_SITE, 'https://temeculavalleyhomes.us');
+    const src = "const TITLE = 'A \\'quoted\\' title';\nconst DESC = \"Plain\";";
+    assert.equal(resolveConstant('{TITLE}', src), "A 'quoted' title");
+    assert.equal(resolveConstant('{ DESC }', src), 'Plain');
+    assert.equal(resolveConstant('{MISSING}', src), '{MISSING}');
+    assert.equal(resolveConstant('{article.title}', src), '{article.title}');
+  });
+
+  test('the real data: every published article listed exactly once, nothing else', () => {
+    const real = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'data', 'blog-articles.json'), 'utf8'));
+    const out = generateLlmsTxt([], real);
+    const published = real.filter((a) => a.published === true && a.slug);
+    for (const a of published) {
+      assert.equal(out.split(`(https://temeculavalleyhomes.us/blog/${a.slug}/)`).length - 1, 1, a.slug);
+    }
+    assert.equal(out.split('\n').filter((l) => l.startsWith('- [')).length, published.length);
   });
 });

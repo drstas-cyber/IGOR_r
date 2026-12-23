@@ -291,11 +291,26 @@ function writeRouteHtml(routePath, html) {
   return file;
 }
 
-function buildSitemap(routes) {
-  const today = new Date().toISOString().slice(0, 10);
+// articleLastmod (2026-12-23) -- an article's <lastmod>: updated_at when it
+// is a valid date, otherwise created_at, as a full ISO 8601 UTC timestamp
+// (valid W3C Datetime). Neither valid: null, and the URL gets no <lastmod>.
+export function articleLastmod(article) {
+  for (const value of [article?.updated_at, article?.created_at]) {
+    if (!value) continue;
+    const ms = Date.parse(value);
+    if (Number.isFinite(ms)) return new Date(ms).toISOString();
+  }
+  return null;
+}
+
+// buildSitemap -- one <url> per route, in the order given. <lastmod> only
+// where a route carries a real one (articles); the build date is no longer
+// stamped on every URL, since a date that changes on every build tells a
+// crawler nothing. Other pages and /blog/ have no <lastmod>.
+export function buildSitemap(routes) {
   const entries = routes.map(r => `  <url>
-    <loc>${SITE}${r.path}</loc>
-    <lastmod>${today}</lastmod>
+    <loc>${SITE}${r.path}</loc>${r.lastmod ? `
+    <lastmod>${r.lastmod}</lastmod>` : ''}
     <changefreq>${r.changefreq}</changefreq>
     <priority>${r.priority.toFixed(1)}</priority>
   </url>`).join('\n');
@@ -458,7 +473,9 @@ function prerenderBlog(baseHtml, indexable) {
     const writtenFile = writeRouteHtml(routePath, patched);
     // The gate checks the file as written to disk, not the in-memory string.
     builtArticlePages.push({ routePath, html: fs.readFileSync(writtenFile, 'utf8'), article });
-    indexable.push({ path: routePath, priority: 0.6, changefreq: 'monthly' });
+    const lastmod = articleLastmod(article);
+    if (!lastmod) console.warn(`[seo-prerender] ${routePath}: no valid updated_at/created_at — sitemap entry has no <lastmod>`);
+    indexable.push({ path: routePath, priority: 0.6, changefreq: 'monthly', ...(lastmod ? { lastmod } : {}) });
     console.log(`[seo-prerender] ${routePath}`);
     console.log(`    title: ${(seo.title || '(missing)').slice(0, 90)}`);
   }
