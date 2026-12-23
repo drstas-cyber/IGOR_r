@@ -30,5 +30,13 @@
     "rejection_count": 2,
     "last_rejected_at": "2026-09-29T18:41:31.100Z",
     "next_eligible_retry_at": "2026-10-13T18:41:31.100Z"
+  },
+  {
+    "topic": "Living in Harveston: A Neighborhood Guide for Homebuyers",
+    "status": "quarantined",
+    "rejection_reason": "gate_trip",
+    "rejection_count": 1,
+    "last_rejected_at": "2026-12-23T19:38:00.897Z",
+    "next_eligible_retry_at": "2026-12-30T19:38:00.897Z"
   }
 ]
