@@ -1,6 +1,6 @@
 {
   "sourceTopic": "Living in Harveston: A Neighborhood Guide for Homebuyers",
-  "rejectedAt": "2026-12-23T19:38:00.897Z",
+  "rejectedAt": "2026-12-31T20:35:48.665Z",
   "failureClass": "gate_trip",
   "layer1": {
     "tripped": false,
@@ -17,7 +17,7 @@
       "review_rating_claim": false,
       "review_evidence": null,
       "uncited_statistic": true,
-      "statistic_evidence": "a roughly 17-acre lake",
+      "statistic_evidence": "a roughly 17-acre park",
       "competitor_mention": false,
       "competitor_evidence": null,
       "contact_mismatch": false,
